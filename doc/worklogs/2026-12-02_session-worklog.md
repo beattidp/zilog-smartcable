@@ -39,4 +39,18 @@
 - Verified live cable enumeration (`python -m zilog_smartcable list`) against Bus 003 Device 012 (`101202-000F`).
 - Added `doc/features/01_transport-protocol-and-ez80-readonly.md`, `STATE.md`, updated `README.md` and `doc/plans/2026-12-02_architecture-and-implementation-plan.md`, committed to `main`, and tagged `v0.1.0`.
 
+## 20:34 MST — Bug Fix: udev Rule Priority (`99-` -> `70-`) & `plugdev` Group
+
+- **Date:** 2026-12-02
+- **Time:** 20:34 MST
+- **Agent:** Antigravity
+- **User:** `beattidp`
+
+### Bug & Root Cause
+- **Symptom:** `python -m zilog_smartcable info` failed with `EACCES` (`Permission denied`) even after installing `/etc/udev/rules.d/99-zilog-smartcable.rules` and running `udevadm trigger`.
+- **Root Cause:** `getfacl /dev/bus/usb/003/012` showed `root:root` (`0664`) with no user ACL. On Ubuntu/systemd, `TAG+="uaccess"` is evaluated by `/lib/udev/rules.d/73-seat-late.rules`; naming our rule `99-` caused it to execute *after* `73-seat-late.rules`, so `uaccess` was never applied.
+- **Strategies Considered:** (1) `MODE="0666"` (works everywhere, overly permissive), (2) `70-` with `TAG+="uaccess"` only (fails in non-seat SSH sessions), (3) `70-` with `MODE="0660", GROUP="plugdev", TAG+="uaccess"` (chosen: secure, works for both desktop seats and `plugdev` SSH sessions).
+- **Fix:** Renamed `udev/99-zilog-smartcable.rules` to `udev/70-zilog-smartcable.rules`, added `MODE="0660", GROUP="plugdev"`, updated references and unit tests, and verified `pytest -v`.
+
+
 

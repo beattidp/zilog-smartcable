@@ -12,10 +12,10 @@ Validate Phase 1 (`v0.1.0`) live against the connected eZ80L92 board on native L
 - Documented Phase 1 in `doc/features/01_transport-protocol-and-ez80-readonly.md`, `doc/specification.md`, `README.md`, and `doc/worklogs/2026-12-02_session-worklog.md`.
 
 ## In Progress / Blockers
-- Non-root raw USB I/O requires installing `udev/99-zilog-smartcable.rules` on the host and detaching `04e3:0001` from the Windows 7 VM before running live `info`/`id`/`regs`/`read`/`step` smoke tests.
+- Replace `/etc/udev/rules.d/99-zilog-smartcable.rules` with `udev/70-zilog-smartcable.rules` (must be `< 73` so `73-seat-late.rules` applies `uaccess`, plus `GROUP="plugdev", MODE="0660"`), then run live `info`/`id`/`regs`/`read`/`step` smoke tests.
 
 ## Exact Next Step
-Install `udev/99-zilog-smartcable.rules`, detach `04e3:0001` from Windows 7, and run:
+Replace the installed udev rule with `70-zilog-smartcable.rules`, trigger udev, and run:
 `python -m zilog_smartcable info && python -m zilog_smartcable id && python -m zilog_smartcable regs`
 
 ## Active Files

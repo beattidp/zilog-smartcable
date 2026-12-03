@@ -65,7 +65,7 @@ ENDPOINT_TYPE_NAMES: dict[int, str] = {
 
 RECOMMENDED_UDEV_RULE: str = (
     'SUBSYSTEM=="usb", ATTR{idVendor}=="04e3", ATTR{idProduct}=="0001", '
-    'TAG+="uaccess"'
+    'MODE="0660", GROUP="plugdev", TAG+="uaccess"'
 )
 
 
@@ -294,7 +294,7 @@ class SmartCableEnumerator:
             if exc.errno == errno.EACCES:
                 return (
                     "Permission denied opening USB device node (install "
-                    "udev/99-zilog-smartcable.rules for non-root access)."
+                    "udev/70-zilog-smartcable.rules for non-root access)."
                 )
             return f"USB access error: {exc}"
         except (ValueError, NotImplementedError) as exc:
@@ -446,7 +446,7 @@ class PyUsbCableTransport(CableTransport):
             if exc.errno == errno.EACCES:
                 raise CableAccessError(
                     "Permission denied opening Zilog USB Smart Cable. "
-                    "Install udev/99-zilog-smartcable.rules and reload udev."
+                    "Install udev/70-zilog-smartcable.rules and reload udev."
                 ) from exc
             raise CableTransportError(f"Failed to open USB Smart Cable: {exc}") from exc
 

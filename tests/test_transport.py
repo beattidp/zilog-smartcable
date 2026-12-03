@@ -100,7 +100,7 @@ def test_enumerator_sysfs_fallback_on_eacces(tmp_path: Path) -> None:
         assert len(cables) == 1
         assert cables[0].serial_number == "101202-000F"
         assert cables[0].access_error is not None
-        assert "99-zilog-smartcable.rules" in cables[0].access_error
+        assert "70-zilog-smartcable.rules" in cables[0].access_error
 
 
 def test_pyusb_transport_reassembles_multipacket_response() -> None:

@@ -1,8 +1,0 @@
-# Grant logged-in desktop/console users read/write access to Zilog USB Smart Cables
-# (VID 04e3, PID 0001) without requiring root privileges.
-#
-# Install:
-#   sudo cp udev/99-zilog-smartcable.rules /etc/udev/rules.d/
-#   sudo udevadm control --reload-rules
-#   sudo udevadm trigger
-SUBSYSTEM=="usb", ATTR{idVendor}=="04e3", ATTR{idProduct}=="0001", TAG+="uaccess"

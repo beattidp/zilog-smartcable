@@ -8,9 +8,9 @@ Native Linux userspace driver and CLI for the **Zilog USB Smart Cable** (`04e3:0
 
 1. **Install the `udev` rule (for non-root USB access):**
    ```bash
-   sudo cp udev/99-zilog-smartcable.rules /etc/udev/rules.d/
+   sudo cp udev/70-zilog-smartcable.rules /etc/udev/rules.d/
    sudo udevadm control --reload-rules
-   sudo udevadm trigger
+   sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=04e3
    ```
    *(Unplug and replug the cable once if it was already attached.)*
 
