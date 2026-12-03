@@ -52,5 +52,16 @@
 - **Strategies Considered:** (1) `MODE="0666"` (works everywhere, overly permissive), (2) `70-` with `TAG+="uaccess"` only (fails in non-seat SSH sessions), (3) `70-` with `MODE="0660", GROUP="plugdev", TAG+="uaccess"` (chosen: secure, works for both desktop seats and `plugdev` SSH sessions).
 - **Fix:** Renamed `udev/99-zilog-smartcable.rules` to `udev/70-zilog-smartcable.rules`, added `MODE="0660", GROUP="plugdev"`, updated references and unit tests, and verified `pytest -v`.
 
+## 20:40 MST — Recorded PlatformIO + `eZ80 binutils` Long-Term Goal
+
+- **Date:** 2026-12-02
+- **Time:** 20:40 MST
+- **Agent:** Antigravity
+- **User:** `beattidp`
+
+### Summary
+- Updated [2026-12-02_architecture-and-implementation-plan.md](../plans/2026-12-02_architecture-and-implementation-plan.md) to capture the ultimate goal of integrating `eZ80 binutils` + `zilog-smartcable` into PlatformIO (`upload_command` for Phase 2 CLI load/run/verify and GDB RSP server for Phase 3 debugging).
+
+
 
 

@@ -3,7 +3,7 @@
 - **Date:** 2026-12-02
 - **Status:** Proposed — awaiting operator review before implementation begins
 - **Target Hardware:** Zilog USB Smart Cable (`VID:PID 04e3:0001`, firmware rev `1.80`, USB 2.0 High-Speed)
-- **Primary Target Family (Phase 1–3):** Zilog **eZ80** (starting with **eZ80L92**, no on-chip flash; external memory via `CS0–CS3`), targeting seamless integration with `eZ80 binutils` workflows.
+- **Primary Target Family (Phase 1–3):** Zilog **eZ80** (starting with **eZ80L92**, no on-chip flash; external memory via `CS0–CS3`), targeting seamless integration with **`eZ80 binutils`** and **PlatformIO** (custom upload tool + future GDB RSP debug server).
 - **Future Target Family (Phase 4):** Zilog **Z8 Encore!** (1-wire OCD `DBG`), including simultaneous multi-cable setups (e.g., eZ80 master + Z8 Encore! slave processors).
 
 ---
