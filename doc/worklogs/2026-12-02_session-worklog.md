@@ -25,3 +25,18 @@
 - Recorded operator decisions in [2026-12-02_architecture-and-implementation-plan.md](../plans/2026-12-02_architecture-and-implementation-plan.md): track `STATE.md` in Git (do not gitignore) and validate `ZDI_WR_MEM` (`R30`) directly against the attached eZ80L92 board's SRAM.
 - Explained the Board Profile concept using the exact `CS0–CS3` / `BMC` / `SPL` / `SPS` register values observed in packet `#38` of `02_zds_connect.pcap`.
 
+## 19:57–20:03 MST — Completed Phase 1 (`v0.1.0`) Implementation & Tests
+
+- **Date:** 2026-12-02
+- **Time:** 20:03 MST
+- **Agent:** Antigravity
+- **User:** `beattidp`
+
+### Summary
+- Installed `pyusb>=1.3.1` and `pytest>=9.2.0` into the `zilog-smartcable` `pyenv` virtualenv and refreshed `requirements.txt` with `>=` constraints.
+- Implemented Phase 1 modules (`exceptions.py`, `transport.py`, `protocol.py`, `targets/base.py`, `targets/ez80_zdi.py`, `cli.py`, `__main__.py`, `__init__.py`), `pyproject.toml`, `.gitignore` (keeping `STATE.md` tracked), and `udev/99-zilog-smartcable.rules`.
+- Added 12 unit tests across `tests/test_transport.py`, `tests/test_protocol.py`, `tests/test_ez80_zdi.py`, and `tests/test_cli.py` — all 12 passing (`pytest -v`).
+- Verified live cable enumeration (`python -m zilog_smartcable list`) against Bus 003 Device 012 (`101202-000F`).
+- Added `doc/features/01_transport-protocol-and-ez80-readonly.md`, `STATE.md`, updated `README.md` and `doc/plans/2026-12-02_architecture-and-implementation-plan.md`, committed to `main`, and tagged `v0.1.0`.
+
+

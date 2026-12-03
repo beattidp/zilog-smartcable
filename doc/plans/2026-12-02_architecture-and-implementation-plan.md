@@ -147,5 +147,5 @@ zilog-smartcable/
 ## 6. Design Decisions
 
 1. **`STATE.md` in Git (Decided):** Track `STATE.md` in Git (do not add to `.gitignore`).
-2. **Board Profile Format (Pending Choice):** Declarative external-bus / CPU init config (`CS0–CS3` `0xA8–0xB3`, `CS0–CS3` BMC `0xF0–0xF3`, `RAM_CTL`/`FLASH_CTRL`, initial `PC`/`SPL`/`SPS`/`ADL`) — JSON (Python stdlib, zero extra dependencies) vs. YAML (`PyYAML`).
+2. **Board Profile Format (Decided):** Built-in `ez80l92-dev` preset + JSON config file (Python stdlib, zero extra runtime dependencies) for `CS0–CS3` (`0xA8–0xB3`), `CS0–CS3` BMC (`0xF0–0xF3`), `RAM_CTL`/`FLASH_CTRL`, and initial `PC`/`SPL`/`SPS`/`ADL`.
 3. **Write-Memory Verification (Decided):** Validate `R30` (`ZDI_WR_MEM`) directly on the attached eZ80L92 board's SRAM once Phase 1 is operational on Linux.
