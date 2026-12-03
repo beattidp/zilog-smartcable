@@ -134,7 +134,49 @@ def test_write_register_io_stuff_and_go() -> None:
         assert b".R23=ADR24=38R25=EDR16=00[]=R10" in tx.sent_frames[3]
 
         target.go()
-        assert b"V04=V04&7FR10=V04\x00" in tx.sent_frames[4]
+        assert b"V04=00R10=V04\x00" in tx.sent_frames[4]
+
+
+def test_hardware_breakpoints_and_wait_halt() -> None:
+    """Breakpoints program ZDI_ADDRx, preserve enable bits on go(), and poll ZDI_STAT."""
+    tx = MockCableTransport(
+        responses=[
+            encode_response_frame(b""),  # set_breakpoint(0, 0x001003)
+            encode_response_frame(b""),  # set_breakpoint(1, 0x002000, ignore_low=True)
+            encode_response_frame(b""),  # go() -> V04=1C (BRK_ADDR0|BRK_ADDR1|IGN_LOW_1)
+            encode_response_frame(bytes.fromhex("00")),  # wait_halt poll 1: running
+            encode_response_frame(bytes.fromhex("80")),  # wait_halt poll 2: ZDI_ACTIVE
+            encode_response_frame(b""),  # clear_breakpoint(0)
+            encode_response_frame(b""),  # clear_all_breakpoints()
+        ]
+    )
+    with SmartCableSession(tx) as session:
+        target = Ez80ZdiTarget(session)
+        target.set_breakpoint(0, 0x001003)
+        assert b"R00=03R01=10R02=00V04=88R10=V04" in tx.sent_frames[0]
+
+        target.set_breakpoint(1, 0x002000, ignore_low=True)
+        # 0x80 | 0x08 (slot 0) | 0x10 (slot 1) | 0x04 (IGN_LOW_1) = 0x9C
+        assert b"R04=00R05=20R06=00V04=9CR10=V04" in tx.sent_frames[1]
+
+        target.go()
+        # BRK_NEXT cleared, breakpoint bits preserved: 0x1C
+        assert b"V04=1CR10=V04" in tx.sent_frames[2]
+
+        st = target.wait_halt(timeout_s=1.0, poll_interval_s=0.001)
+        assert st is not None
+        assert st.zdi_active is True
+
+        target.clear_breakpoint(0)
+        # Remaining slot 1 + IGN_LOW_1 + BRK_NEXT = 0x94
+        assert b"V04=94R10=V04" in tx.sent_frames[5]
+
+        target.clear_all_breakpoints()
+        assert b"V04=80R10=V04" in tx.sent_frames[6]
+        assert target.breakpoints == {}
+
+        with pytest.raises(ValueError, match="slots 0 and 1"):
+            target.set_breakpoint(2, 0x003000, ignore_low=True)
 
 
 def test_read_registers_reconstructs_z80_mode_pc_with_mbase() -> None:

@@ -19,6 +19,7 @@ from typing import Optional, Sequence
 
 from zilog_smartcable.exceptions import SmartCableError
 from zilog_smartcable.formats import load_image
+from zilog_smartcable.gdb_server import GdbRspServer
 from zilog_smartcable.protocol import SmartCableSession
 from zilog_smartcable.targets.ez80_zdi import WRITABLE_REGISTERS, Ez80ZdiTarget
 from zilog_smartcable.transport import PyUsbCableTransport, SmartCableEnumerator
@@ -158,6 +159,14 @@ def build_parser() -> argparse.ArgumentParser:
     go_cmd.add_argument("--entry", type=_parse_int, default=None, help="Optional PC to set before running.")
     go_cmd.add_argument("--no-reset", action="store_true")
 
+    gdb_cmd = sub.add_parser(
+        "gdbserver",
+        help="Start a GDB Remote Serial Protocol (RSP) TCP server for ez80-gdb / PlatformIO.",
+    )
+    gdb_cmd.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1).")
+    gdb_cmd.add_argument("--port", type=int, default=3333, help="TCP port (default: 3333).")
+    gdb_cmd.add_argument("--no-reset", action="store_true")
+
     return parser
 
 
@@ -285,6 +294,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         print(f"Set PC = 0x{args.entry:06X}")
                     target.go()
                     print("Target running.")
+                elif args.command == "gdbserver":
+                    server = GdbRspServer(target, host=args.host, port=args.port)
+                    try:
+                        server.serve_forever()
+                    except KeyboardInterrupt:
+                        print("\nGDB RSP server stopped.")
             finally:
                 if should_disconnect:
                     target.disconnect()

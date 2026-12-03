@@ -21,3 +21,19 @@
 - Expanded `zilog_smartcable/cli.py` with `write`, `load`, `verify`, `io-read`, `io-write`, `set-reg`, and `go`.
 - Verified **20/20 unit tests** passing (`pytest -v`) and **live eZ80L92 verification** (`IO R/W`, `REG R/W`, 260-byte multi-chunk `write_memory(verify=True)` + restore).
 - Authored `doc/user-guide.md`, `doc/features/02_ez80-write-io-and-image-loader.md`, updated `doc/specification.md`, `README.md`, and `STATE.md`, committed on `main`, and tagged `v0.2.0`.
+
+## 10:14–10:24 MST — Completed Phase 3 (`v0.3.0`): Hardware Breakpoints & GDB RSP Server
+
+- **Date:** 2026-12-03
+- **Time:** 10:24 MST
+- **Agent:** Antigravity
+- **User:** `beattidp`
+
+### Summary
+- Cross-checked `ZDI_BRK_CTL` (`0x10`) bitfield layout against `eZ80L92_ps0130.pdf` Table 93 (`BRK_NEXT`, `BRK_ADDR3..0`, `IGN_LOW_1..0`, `SINGLE_STEP`).
+- Implemented `ZdiBrkCtlBit`, `HardwareBreakpoint`, `set_breakpoint()`, `clear_breakpoint()`, `clear_all_breakpoints()`, `wait_halt()`, and breakpoint-preserving `go()`/`halt()` in `zilog_smartcable/targets/ez80_zdi.py`.
+- Implemented GDB Remote Serial Protocol (RSP) handler and TCP server in `zilog_smartcable/gdb_server.py` and added `zilog-smartcable gdbserver` to `cli.py`.
+- Added unit tests in `tests/test_ez80_zdi.py` and `tests/test_gdb_server.py` (**24/24 passing** via `pytest -v`).
+- Verified live hardware breakpoint hit on eZ80L92 SRAM (`0x001003`, `ZDI_STAT=0x90`) + cleanup/restore.
+- Authored `doc/features/03_breakpoints-and-gdb-rsp.md`, updated `doc/user-guide.md`, `README.md`, and `STATE.md`, committed on `main`, and tagged `v0.3.0`.
+

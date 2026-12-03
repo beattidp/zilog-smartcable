@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import IntEnum, IntFlag
+import time
+from typing import Callable, Optional
 
 from zilog_smartcable.exceptions import TargetError
 from zilog_smartcable.protocol import SmartCableSession
@@ -115,6 +117,37 @@ class ZdiStatBit(IntFlag):
     ADL = 0x10
     HALT_SLP = 0x20
     ZDI_ACTIVE = 0x80
+
+
+class ZdiBrkCtlBit(IntFlag):
+    """Bit definitions for ``ZDI_BRK_CTL`` (``0x10``, PS0130 Table 93)."""
+
+    SINGLE_STEP = 0x01
+    IGN_LOW_0 = 0x02
+    IGN_LOW_1 = 0x04
+    BRK_ADDR0 = 0x08
+    BRK_ADDR1 = 0x10
+    BRK_ADDR2 = 0x20
+    BRK_ADDR3 = 0x40
+    BRK_NEXT = 0x80
+
+
+# Hardware address-match breakpoint slot -> (L, H, U ZDI reg addresses, enable bit).
+BREAKPOINT_SLOTS: dict[int, tuple[int, int, int, ZdiBrkCtlBit]] = {
+    0: (int(ZdiReg.ADDR0_L), int(ZdiReg.ADDR0_H), int(ZdiReg.ADDR0_U), ZdiBrkCtlBit.BRK_ADDR0),
+    1: (int(ZdiReg.ADDR1_L), int(ZdiReg.ADDR1_H), int(ZdiReg.ADDR1_U), ZdiBrkCtlBit.BRK_ADDR1),
+    2: (int(ZdiReg.ADDR2_L), int(ZdiReg.ADDR2_H), int(ZdiReg.ADDR2_U), ZdiBrkCtlBit.BRK_ADDR2),
+    3: (int(ZdiReg.ADDR3_L), int(ZdiReg.ADDR3_H), int(ZdiReg.ADDR3_U), ZdiBrkCtlBit.BRK_ADDR3),
+}
+
+
+@dataclass(frozen=True)
+class HardwareBreakpoint:
+    """Configuration for one eZ80 ZDI hardware address-match breakpoint."""
+
+    slot: int
+    address: int
+    ignore_low: bool = False
 
 
 # Known eZ80 ZDI product IDs ({ZDI_ID_H, ZDI_ID_L}).
@@ -263,11 +296,29 @@ class Ez80ZdiTarget(TargetBackend):
         self._session = session
         self._read_chunk_bytes = read_chunk_bytes
         self._write_chunk_bytes = write_chunk_bytes
+        self._breakpoints: dict[int, HardwareBreakpoint] = {}
 
     @property
     def session(self) -> SmartCableSession:
         """Return the underlying ``SmartCableSession``."""
         return self._session
+
+    @property
+    def breakpoints(self) -> dict[int, HardwareBreakpoint]:
+        """Return a copy of currently armed hardware breakpoints keyed by slot (0..3)."""
+        return dict(self._breakpoints)
+
+    def _breakpoint_enable_mask(self) -> int:
+        """Compute ``ZDI_BRK_CTL`` bits [6:1] for all currently armed breakpoints."""
+        mask = 0
+        for slot, bp in self._breakpoints.items():
+            mask |= int(BREAKPOINT_SLOTS[slot][3])
+            if bp.ignore_low:
+                if slot == 0:
+                    mask |= int(ZdiBrkCtlBit.IGN_LOW_0)
+                elif slot == 1:
+                    mask |= int(ZdiBrkCtlBit.IGN_LOW_1)
+        return mask
 
     def connect(self, *, reset: bool = True) -> ZdiStatus:
         """Initialize eZ80 ZDI mode on the cable, optionally reset, and halt CPU."""
@@ -299,10 +350,12 @@ class Ez80ZdiTarget(TargetBackend):
             raise TargetError(
                 f"eZ80 target failed to enter ZDI DEBUG halt state (code={code})."
             )
+        self._breakpoints.clear()
         return self.read_status()
 
     def disconnect(self) -> None:
         """Release ZDI break control and place the Smart Cable in idle state."""
+        self._breakpoints.clear()
         self._session.execute("V04=V04&87R10=V04")
         self._session.execute("RF0=0")
 
@@ -327,13 +380,102 @@ class Ez80ZdiTarget(TargetBackend):
         return ZdiStatus(raw=resp.data[0])
 
     def halt(self) -> ZdiStatus:
-        """Assert ``BRK_NEXT`` (``ZDI_BRK_CTL = 0x80``) to halt the eZ80 CPU."""
-        self._session.execute("V04=80R10=V04")
+        """Assert ``BRK_NEXT`` (bit 7 of ``ZDI_BRK_CTL``) while preserving armed breakpoints."""
+        ctl = int(ZdiBrkCtlBit.BRK_NEXT) | self._breakpoint_enable_mask()
+        self._session.execute(f"V04={ctl:02X}R10=V04")
         return self.read_status()
 
     def go(self) -> None:
-        """Clear ``BRK_NEXT`` (bit 7 of ``ZDI_BRK_CTL``) to resume CPU execution."""
-        self._session.execute("V04=V04&7FR10=V04")
+        """Clear ``BRK_NEXT`` (bit 7) and ``SINGLE_STEP`` (bit 0) to resume CPU execution.
+
+        Preserves bits ``[6:1]`` (``BRK_ADDR3..0`` and ``IGN_LOW_1..0``) so any
+        armed hardware breakpoints remain active while the target runs.
+        """
+        ctl = self._breakpoint_enable_mask() & 0x7E
+        self._session.execute(f"V04={ctl:02X}R10=V04")
+
+    def set_breakpoint(
+        self,
+        slot: int,
+        address: int,
+        *,
+        ignore_low: bool = False,
+    ) -> HardwareBreakpoint:
+        """Program and enable one eZ80 ZDI hardware breakpoint (slots ``0..3``).
+
+        Args:
+            slot: Hardware match slot ``0..3`` (``ZDI_ADDR0..3``).
+            address: 24-bit target address to match.
+            ignore_low: If ``True`` (valid for slots ``0`` and ``1`` only per
+                PS0130 Table 93), match on upper 16 bits ``ADDR[23:8]`` (256 B page).
+        """
+        if slot not in BREAKPOINT_SLOTS:
+            raise ValueError(f"Breakpoint slot must be 0..3, got {slot}.")
+        if address < 0 or address > 0xFFFFFF:
+            raise ValueError(f"Breakpoint address 0x{address:X} out of 24-bit range.")
+        if ignore_low and slot not in (0, 1):
+            raise ValueError("ignore_low is only supported on hardware slots 0 and 1.")
+
+        reg_l, reg_h, reg_u, _ = BREAKPOINT_SLOTS[slot]
+        addr_l = address & 0xFF
+        addr_h = (address >> 8) & 0xFF
+        addr_u = (address >> 16) & 0xFF
+
+        bp = HardwareBreakpoint(slot=slot, address=address, ignore_low=ignore_low)
+        self._breakpoints[slot] = bp
+        ctl = int(ZdiBrkCtlBit.BRK_NEXT) | self._breakpoint_enable_mask()
+        script = (
+            f"R{reg_l:02X}={addr_l:02X}"
+            f"R{reg_h:02X}={addr_h:02X}"
+            f"R{reg_u:02X}={addr_u:02X}"
+            f"V04={ctl:02X}R10=V04"
+        )
+        self._session.execute(script)
+        return bp
+
+    def clear_breakpoint(self, slot: int) -> None:
+        """Disable a single hardware breakpoint slot (``0..3``)."""
+        if slot not in BREAKPOINT_SLOTS:
+            raise ValueError(f"Breakpoint slot must be 0..3, got {slot}.")
+        self._breakpoints.pop(slot, None)
+        ctl = int(ZdiBrkCtlBit.BRK_NEXT) | self._breakpoint_enable_mask()
+        self._session.execute(f"V04={ctl:02X}R10=V04")
+
+    def clear_all_breakpoints(self) -> None:
+        """Disable all 4 hardware breakpoint slots while keeping the CPU halted."""
+        self._breakpoints.clear()
+        ctl = int(ZdiBrkCtlBit.BRK_NEXT)
+        self._session.execute(f"V04={ctl:02X}R10=V04")
+
+    def wait_halt(
+        self,
+        *,
+        timeout_s: Optional[float] = None,
+        poll_interval_s: float = 0.02,
+        stop_check: Optional[Callable[[], bool]] = None,
+    ) -> Optional[ZdiStatus]:
+        """Poll ``ZDI_STAT`` until ``ZDI_ACTIVE`` becomes set, timeout, or ``stop_check``.
+
+        Args:
+            timeout_s: Maximum wall-clock seconds to wait (``None`` = wait forever).
+            poll_interval_s: Delay between ``ZDI_STAT`` polls in seconds.
+            stop_check: Optional callback returning ``True`` to abort waiting early
+                (e.g., when a GDB client sends async ``Ctrl-C`` ``0x03``).
+
+        Returns:
+            ``ZdiStatus`` when ``ZDI_ACTIVE`` is observed, or ``None`` if aborted
+            by ``stop_check`` or ``timeout_s``.
+        """
+        deadline = None if timeout_s is None else (time.monotonic() + timeout_s)
+        while True:
+            if stop_check is not None and stop_check():
+                return None
+            status = self.read_status()
+            if status.zdi_active:
+                return status
+            if deadline is not None and time.monotonic() >= deadline:
+                return None
+            time.sleep(poll_interval_s)
 
     def set_adl(self, enabled: bool) -> None:
         """Set (``ZDI_RW_CTL=0x08``) or clear (``ZDI_RW_CTL=0x09``) 24-bit ADL mode."""

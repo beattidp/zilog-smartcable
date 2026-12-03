@@ -16,6 +16,13 @@ from zilog_smartcable.formats import (
     load_intel_hex,
     parse_intel_hex,
 )
+from zilog_smartcable.gdb_server import (
+    GdbRspHandler,
+    GdbRspServer,
+    encode_rsp_packet,
+    rsp_checksum,
+    unescape_rsp_binary,
+)
 from zilog_smartcable.protocol import (
     CableCapabilities,
     CableResponse,
@@ -28,7 +35,9 @@ from zilog_smartcable.targets import (
     Ez80DeviceId,
     Ez80Registers,
     Ez80ZdiTarget,
+    HardwareBreakpoint,
     TargetBackend,
+    ZdiBrkCtlBit,
     ZdiReg,
     ZdiRwCtl,
     ZdiStatBit,
@@ -47,7 +56,7 @@ from zilog_smartcable.transport import (
     SmartCableInfo,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "EP_BULK_IN",
@@ -65,6 +74,9 @@ __all__ = [
     "Ez80DeviceId",
     "Ez80Registers",
     "Ez80ZdiTarget",
+    "GdbRspHandler",
+    "GdbRspServer",
+    "HardwareBreakpoint",
     "LoadedImage",
     "MemorySegment",
     "MockCableTransport",
@@ -75,6 +87,7 @@ __all__ = [
     "SmartCableSession",
     "TargetBackend",
     "TargetError",
+    "ZdiBrkCtlBit",
     "ZdiReg",
     "ZdiRwCtl",
     "ZdiStatBit",
@@ -82,9 +95,12 @@ __all__ = [
     "__version__",
     "decode_response_frame",
     "encode_response_frame",
+    "encode_rsp_packet",
     "encode_script_frame",
     "load_binary",
     "load_image",
     "load_intel_hex",
     "parse_intel_hex",
+    "rsp_checksum",
+    "unescape_rsp_binary",
 ]

@@ -57,7 +57,8 @@ python -m zilog_smartcable --serial 101202-000F id
 | `io-read <port>` | Read one byte from eZ80 I/O port `0x00..0xFF` (`IN0 A, (port)`). |
 | `io-write <port> <val>` | Write one byte to eZ80 I/O port `0x00..0xFF` (`OUT0 (port), A`). |
 | `step [-n N]` | Single-step `N` instructions and print the resulting 24-bit `PC`. |
-| `go [--entry PC]` | Release `BRK_NEXT` to resume target execution. |
+| `go [--entry PC]` | Release `BRK_NEXT` to resume target execution (preserving armed breakpoints). |
+| `gdbserver [--host H] [--port P]` | Start a GDB RSP TCP server (`127.0.0.1:3333`) for `ez80-gdb` / PlatformIO. |
 
 ---
 
@@ -105,10 +106,31 @@ upload: firmware.hex
 	python -m zilog_smartcable load $< --no-reset --verify --run
 ```
 
-### PlatformIO (`platformio.ini` Custom Upload)
+### PlatformIO (`platformio.ini` Custom Upload & GDB Debug Server)
 ```ini
 [env:ez80l92]
 upload_protocol = custom
 upload_command = python -m zilog_smartcable load $SOURCE --no-reset --verify --run
+
+debug_tool = custom
+debug_port = localhost:3333
+debug_server =
+    python
+    -m
+    zilog_smartcable
+    gdbserver
+    --port
+    3333
 ```
-*(In a full PlatformIO platform package, the board manifest supplies processor/memory-map/CS initialization before invoking `load`.)*
+
+### GDB `monitor` Commands (`qRcmd`)
+Inside `ez80-gdb` / `z80-gdb` connected via `target remote localhost:3333`:
+```gdb
+monitor id
+monitor status
+monitor regs
+monitor io-read 0xAD
+monitor io-write 0xAD 0x28
+monitor reset
+```
+*(In a full PlatformIO platform package, the board manifest supplies processor/memory-map/CS initialization before invoking `load` or starting a debug session.)*
