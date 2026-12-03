@@ -8,6 +8,14 @@ from zilog_smartcable.exceptions import (
     SmartCableError,
     TargetError,
 )
+from zilog_smartcable.formats import (
+    LoadedImage,
+    MemorySegment,
+    load_binary,
+    load_image,
+    load_intel_hex,
+    parse_intel_hex,
+)
 from zilog_smartcable.protocol import (
     CableCapabilities,
     CableResponse,
@@ -39,7 +47,7 @@ from zilog_smartcable.transport import (
     SmartCableInfo,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "EP_BULK_IN",
@@ -57,6 +65,8 @@ __all__ = [
     "Ez80DeviceId",
     "Ez80Registers",
     "Ez80ZdiTarget",
+    "LoadedImage",
+    "MemorySegment",
     "MockCableTransport",
     "PyUsbCableTransport",
     "SmartCableEnumerator",
@@ -73,4 +83,8 @@ __all__ = [
     "decode_response_frame",
     "encode_response_frame",
     "encode_script_frame",
+    "load_binary",
+    "load_image",
+    "load_intel_hex",
+    "parse_intel_hex",
 ]

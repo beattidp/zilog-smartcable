@@ -52,14 +52,14 @@ def test_connect_raises_when_no_target_responds() -> None:
             Ez80ZdiTarget(session).connect()
 
 
-def test_step_and_read_memory_chunking() -> None:
-    """step() unpacks 24-bit PC and read_memory() chunks reads cleanly."""
+def test_step_and_read_memory_discards_zdi_dummy_prefetch_byte() -> None:
+    """Regression test: read_memory() sets PC=(addr-1)&0xFFFFFF and discards byte 0."""
     tx = MockCableTransport(
         responses=[
             encode_response_frame(bytes.fromhex("010000")),  # step 1 -> 0x000001
             encode_response_frame(bytes.fromhex("020000")),  # step 2 -> 0x000002
-            encode_response_frame(bytes.fromhex("343F4B30")),  # chunk 1 (4 B)
-            encode_response_frame(bytes.fromhex("3CA8")),  # chunk 2 (2 B)
+            encode_response_frame(bytes.fromhex("EE343F4B30")),  # dummy 0xEE + 4 B
+            encode_response_frame(bytes.fromhex("DD3CA8")),  # dummy 0xDD + 2 B
         ]
     )
     with SmartCableSession(tx) as session:
@@ -69,13 +69,76 @@ def test_step_and_read_memory_chunking() -> None:
 
         mem = target.read_memory(0x000000, 6)
         assert mem == bytes.fromhex("343F4B303CA8")
-        # Verify second chunk advanced the start address to 0x000004.
-        assert b"R15=00R14=00R13=04R16=87.[0:2]=R20" in tx.sent_frames[-1]
+        # First chunk wraps 0x000000 - 1 -> 0xFFFFFF and reads 5 bytes (4 + 1 dummy).
+        assert b"R15=FFR14=FFR13=FFR16=87.[0:5]=R20" in tx.sent_frames[2]
+        # Second chunk uses 0x000004 - 1 = 0x000003 and reads 3 bytes (2 + 1 dummy).
+        assert b"R15=00R14=00R13=03R16=87.[0:3]=R20" in tx.sent_frames[3]
+
+
+def test_write_memory_chunks_and_verifies() -> None:
+    """write_memory() uses inline binary literal + R30=[0:<len>] and optional verify."""
+    payload = bytes.fromhex("DEADBEEF55AA")
+    tx = MockCableTransport(
+        responses=[
+            encode_response_frame(b""),  # write chunk 1 (4 B)
+            encode_response_frame(b""),  # write chunk 2 (2 B)
+            encode_response_frame(bytes.fromhex("00DEADBEEF")),  # verify read chunk 1
+            encode_response_frame(bytes.fromhex("0055AA")),  # verify read chunk 2
+        ]
+    )
+    with SmartCableSession(tx) as session:
+        target = Ez80ZdiTarget(session, read_chunk_bytes=4, write_chunk_bytes=4)
+        target.write_memory(0x001000, payload, verify=True)
+        assert b"R15=00R14=10R13=00R16=87.[]=4:\xde\xad\xbe\xefR30=[0:4]" in tx.sent_frames[0]
+        assert b"R15=00R14=10R13=04R16=87.[]=2:\x55\xaaR30=[0:2]" in tx.sent_frames[1]
+
+
+def test_write_memory_verify_raises_on_mismatch() -> None:
+    """write_memory(verify=True) must raise TargetError identifying mismatch address."""
+    tx = MockCableTransport(
+        responses=[
+            encode_response_frame(b""),
+            encode_response_frame(bytes.fromhex("00DE00BEEF")),  # byte 1 mismatch
+        ]
+    )
+    with SmartCableSession(tx) as session:
+        target = Ez80ZdiTarget(session)
+        with pytest.raises(TargetError, match="0x001001"):
+            target.write_memory(0x001000, bytes.fromhex("DEADBEEF"), verify=True)
+
+
+def test_write_register_io_stuff_and_go() -> None:
+    """Verify write_register, stuff_instruction, write_io, read_io, and go scripts."""
+    tx = MockCableTransport(
+        responses=[
+            encode_response_frame(b""),  # write_register("pc", 0x001234)
+            encode_response_frame(b""),  # stuff_instruction(ED 39 A8)
+            encode_response_frame(b""),  # write_io(0xA8, 0x10)
+            encode_response_frame(bytes.fromhex("28")),  # read_io(0xAD)
+            encode_response_frame(b""),  # go()
+        ]
+    )
+    with SmartCableSession(tx) as session:
+        target = Ez80ZdiTarget(session)
+        target.write_register("pc", 0x001234)
+        assert b"R15=00R14=12R13=34R16=87" in tx.sent_frames[0]
+
+        target.stuff_instruction(bytes([0xED, 0x39, 0xA8]))
+        # IS2=A8, IS1=39, IS0=ED (written last to execute)
+        assert b"R23=A8R24=39R25=ED\x00" in tx.sent_frames[1]
+
+        target.write_io(0xA8, 0x10)
+        assert b"R24=10R25=3ER23=A8R24=39R25=ED" in tx.sent_frames[2]
+
+        assert target.read_io(0xAD) == 0x28
+        assert b".R23=ADR24=38R25=EDR16=00[]=R10" in tx.sent_frames[3]
+
+        target.go()
+        assert b"V04=V04&7FR10=V04\x00" in tx.sent_frames[4]
 
 
 def test_read_registers_reconstructs_z80_mode_pc_with_mbase() -> None:
     """In Z80 mode (ADL=0), read_registers() combines MBASE with 16-bit PC."""
-    # Payload: STAT(1) + AF/MBASE(3) + BC(3) + DE(3) + HL(3) + IX(3) + IY(3) + SPL(3) + PC(3) + SPS(2)
     payload = (
         bytes([0x80])  # ZDI_ACTIVE=1, ADL=0
         + bytes([0x12, 0x34, 0x40])  # A=0x12, F=0x34, MBASE=0x40

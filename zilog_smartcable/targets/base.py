@@ -1,7 +1,8 @@
 """Abstract target debug interface for Zilog MCU families.
 
 Separating ``TargetBackend`` from ``SmartCableSession`` enables the same USB
-Smart Cable driver to support multiple Zilog debug protocols:
+Smart Cable driver to support multiple Zilog debug protocols while keeping the
+driver strictly agnostic to board wiring, chip selects, and memory maps:
     - ``Ez80ZdiTarget`` (2-wire ZDI, Phase 1–3)
     - ``Z8EncoreOcdTarget`` (1-wire OCD, planned for Phase 4)
 """
@@ -13,7 +14,7 @@ from typing import Any
 
 
 class TargetBackend(ABC):
-    """Common lifecycle and inspection contract for target MCU backends."""
+    """Common lifecycle and silicon-level debug primitive contract."""
 
     @abstractmethod
     def connect(self, *, reset: bool = True) -> Any:
@@ -32,5 +33,15 @@ class TargetBackend(ABC):
         """Read ``length`` bytes starting at ``address``."""
 
     @abstractmethod
+    def write_memory(
+        self, address: int, data: bytes, *, verify: bool = False
+    ) -> None:
+        """Write ``data`` starting at ``address`` (optionally verifying read-back)."""
+
+    @abstractmethod
     def step(self) -> int:
         """Single-step one CPU instruction and return the updated PC."""
+
+    @abstractmethod
+    def go(self) -> None:
+        """Release the CPU from debug halt to resume normal execution."""

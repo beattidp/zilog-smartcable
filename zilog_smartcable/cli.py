@@ -1,18 +1,26 @@
-"""Command-line interface for ``zilog-smartcable`` (Phase 1: discovery & eZ80 ZDI).
+"""Command-line interface for ``zilog-smartcable`` (board-agnostic USB Smart Cable & eZ80 ZDI).
 
 All target commands accept ``--serial``, ``--bus``, and ``--address`` so multiple
 attached Zilog USB Smart Cables can be addressed deterministically.
+
+Note on layering:
+    This CLI exposes board-agnostic silicon debug primitives (memory R/W, I/O R/W,
+    register R/W, image load/verify, step/go/halt). Higher-level system/board
+    context (memory maps, chip-select initialization, PlatformIO board configs)
+    invokes these primitives from above.
 """
 
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 from typing import Optional, Sequence
 
 from zilog_smartcable.exceptions import SmartCableError
+from zilog_smartcable.formats import load_image
 from zilog_smartcable.protocol import SmartCableSession
-from zilog_smartcable.targets.ez80_zdi import Ez80ZdiTarget
+from zilog_smartcable.targets.ez80_zdi import WRITABLE_REGISTERS, Ez80ZdiTarget
 from zilog_smartcable.transport import PyUsbCableTransport, SmartCableEnumerator
 
 
@@ -72,28 +80,83 @@ def build_parser() -> argparse.ArgumentParser:
     regs_cmd = sub.add_parser("regs", help="Connect and dump primary eZ80 CPU registers.")
     regs_cmd.add_argument("--no-reset", action="store_true")
 
+    set_reg_cmd = sub.add_parser("set-reg", help="Write a named eZ80 CPU register.")
+    set_reg_cmd.add_argument(
+        "register",
+        choices=sorted(WRITABLE_REGISTERS),
+        help="Target register name.",
+    )
+    set_reg_cmd.add_argument(
+        "value",
+        type=_parse_int,
+        help="24-bit (or 16-bit for sps) integer value (e.g. 0x001000).",
+    )
+    set_reg_cmd.add_argument("--no-reset", action="store_true")
+
     read_cmd = sub.add_parser("read", help="Read a block of eZ80 memory and print a hex dump.")
-    read_cmd.add_argument(
-        "addr",
-        type=_parse_int,
-        help="Start 24-bit address (e.g. 0x000000).",
-    )
-    read_cmd.add_argument(
-        "length",
-        type=_parse_int,
-        help="Number of bytes to read (e.g. 64 or 0x100).",
-    )
+    read_cmd.add_argument("addr", type=_parse_int, help="Start 24-bit address (e.g. 0x000000).")
+    read_cmd.add_argument("length", type=_parse_int, help="Number of bytes to read.")
     read_cmd.add_argument("--no-reset", action="store_true")
 
-    step_cmd = sub.add_parser("step", help="Single-step N eZ80 instructions and print PC.")
-    step_cmd.add_argument(
-        "-n",
-        "--count",
-        type=int,
-        default=1,
-        help="Number of instructions to single-step (default: 1).",
+    write_cmd = sub.add_parser("write", help="Write hex bytes directly to eZ80 memory.")
+    write_cmd.add_argument("addr", type=_parse_int, help="Start 24-bit address (e.g. 0x001000).")
+    write_cmd.add_argument("hex_bytes", help="Hex byte string to write (e.g. DEADBEEF).")
+    write_cmd.add_argument("--verify", action="store_true", help="Read back and verify.")
+    write_cmd.add_argument("--no-reset", action="store_true")
+
+    load_cmd = sub.add_parser(
+        "load",
+        help="Load a .hex (Intel HEX) or .bin image into eZ80 memory via ZDI_WR_MEM.",
     )
+    load_cmd.add_argument("image", type=Path, help="Path to .hex/.ihx or .bin file.")
+    load_cmd.add_argument(
+        "--base",
+        type=_parse_int,
+        default=None,
+        help="24-bit base load address (required for raw .bin files).",
+    )
+    load_cmd.add_argument(
+        "--verify",
+        action="store_true",
+        help="Read back every loaded segment to verify contents.",
+    )
+    load_cmd.add_argument(
+        "--entry",
+        type=_parse_int,
+        default=None,
+        help="Set PC to this 24-bit entry address after loading.",
+    )
+    load_cmd.add_argument(
+        "--run",
+        action="store_true",
+        help="Release CPU execution (go) after loading.",
+    )
+    load_cmd.add_argument("--no-reset", action="store_true")
+
+    verify_cmd = sub.add_parser(
+        "verify",
+        help="Verify eZ80 memory contents against a .hex or .bin image.",
+    )
+    verify_cmd.add_argument("image", type=Path, help="Path to .hex/.ihx or .bin file.")
+    verify_cmd.add_argument("--base", type=_parse_int, default=None)
+    verify_cmd.add_argument("--no-reset", action="store_true")
+
+    io_read_cmd = sub.add_parser("io-read", help="Read one byte from an eZ80 I/O port (0x00..0xFF).")
+    io_read_cmd.add_argument("port", type=_parse_int, help="8-bit I/O port address.")
+    io_read_cmd.add_argument("--no-reset", action="store_true")
+
+    io_write_cmd = sub.add_parser("io-write", help="Write one byte to an eZ80 I/O port (0x00..0xFF).")
+    io_write_cmd.add_argument("port", type=_parse_int, help="8-bit I/O port address.")
+    io_write_cmd.add_argument("value", type=_parse_int, help="8-bit value to write.")
+    io_write_cmd.add_argument("--no-reset", action="store_true")
+
+    step_cmd = sub.add_parser("step", help="Single-step N eZ80 instructions and print PC.")
+    step_cmd.add_argument("-n", "--count", type=int, default=1)
     step_cmd.add_argument("--no-reset", action="store_true")
+
+    go_cmd = sub.add_parser("go", help="Release the eZ80 CPU from debug halt to run.")
+    go_cmd.add_argument("--entry", type=_parse_int, default=None, help="Optional PC to set before running.")
+    go_cmd.add_argument("--no-reset", action="store_true")
 
     return parser
 
@@ -142,6 +205,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         with _open_session(args) as session:
             target = Ez80ZdiTarget(session)
             status = target.connect(reset=reset_flag)
+            should_disconnect = True
             try:
                 if args.command == "id":
                     dev_id = target.read_device_id()
@@ -161,17 +225,71 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 elif args.command == "regs":
                     regs = target.read_registers()
                     print(regs.format_table())
+                elif args.command == "set-reg":
+                    target.write_register(args.register, args.value)
+                    print(f"Wrote {args.register.upper()} = 0x{args.value:06X}")
                 elif args.command == "read":
                     data = target.read_memory(args.addr, args.length)
                     print(_format_hexdump(args.addr, data))
+                elif args.command == "write":
+                    payload = bytes.fromhex(args.hex_bytes)
+                    target.write_memory(args.addr, payload, verify=args.verify)
+                    suffix = " (verified)" if args.verify else ""
+                    print(f"Wrote {len(payload)} bytes at 0x{args.addr:06X}{suffix}")
+                elif args.command == "load":
+                    img = load_image(args.image, base_address=args.base)
+                    for seg in img.segments:
+                        target.write_memory(seg.address, seg.data, verify=args.verify)
+                        print(
+                            f"Loaded {len(seg.data)} bytes at 0x{seg.address:06X}"
+                            + (" (verified)" if args.verify else "")
+                        )
+                    entry = args.entry if args.entry is not None else img.entry_point
+                    if entry is not None:
+                        target.write_register("pc", entry)
+                        print(f"Set PC = 0x{entry:06X}")
+                    if args.run:
+                        target.go()
+                        print("Target running.")
+                elif args.command == "verify":
+                    img = load_image(args.image, base_address=args.base)
+                    for seg in img.segments:
+                        actual = target.read_memory(seg.address, len(seg.data))
+                        if actual != seg.data:
+                            for idx, (exp_b, act_b) in enumerate(zip(seg.data, actual)):
+                                if exp_b != act_b:
+                                    bad_addr = (seg.address + idx) & 0xFFFFFF
+                                    print(
+                                        f"Verify FAILED at 0x{bad_addr:06X}: "
+                                        f"expected 0x{exp_b:02X}, got 0x{act_b:02X}",
+                                        file=sys.stderr,
+                                    )
+                                    return 1
+                    print(
+                        f"Verified {img.total_bytes} bytes across "
+                        f"{len(img.segments)} segment(s): OK"
+                    )
+                elif args.command == "io-read":
+                    val = target.read_io(args.port)
+                    print(f"IO[0x{args.port:02X}] = 0x{val:02X}")
+                elif args.command == "io-write":
+                    target.write_io(args.port, args.value)
+                    print(f"IO[0x{args.port:02X}] <- 0x{args.value:02X}")
                 elif args.command == "step":
                     for i in range(1, args.count + 1):
                         pc = target.step()
                         print(f"Step {i}: PC=0x{pc:06X}")
+                elif args.command == "go":
+                    if args.entry is not None:
+                        target.write_register("pc", args.entry)
+                        print(f"Set PC = 0x{args.entry:06X}")
+                    target.go()
+                    print("Target running.")
             finally:
-                target.disconnect()
+                if should_disconnect:
+                    target.disconnect()
         return 0
-    except SmartCableError as exc:
+    except (SmartCableError, ValueError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 

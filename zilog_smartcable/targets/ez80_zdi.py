@@ -1,9 +1,22 @@
 """Zilog eZ80 2-wire ZDI target backend over ``SmartCableSession``.
 
+This layer implements **board-agnostic** eZ80 silicon debug primitives:
+    - Connection/reset/halt/step/go/disconnect
+    - Silicon ID & ``ZDI_STAT`` inspection
+    - Register reads and writes (``AF``/``MBASE``, ``BC``, ``DE``, ``HL``,
+      ``IX``, ``IY``, ``SPL``, ``SPS``, ``PC``, ``ADL``)
+    - Auto-incrementing memory reads (``ZDI_RD_MEM = 0x20``) and writes
+      (``ZDI_WR_MEM = 0x30``)
+    - Direct instruction stuffing (``ZDI_IS4..IS0 = 0x21..0x25``) and I/O port
+      reads/writes (``IN0`` / ``OUT0``)
+
+Board-specific memory maps, chip-select (``CS0–CS3``) policies, and external
+flash algorithms intentionally live *above* this layer in a separate system
+context / PlatformIO board layer.
+
 Register addresses and bitfields are verified against:
     - Zilog *eZ80L92 MCU Product Specification* (``PS0130``, Tables 90–98)
-    - Linux ``usbmon`` captures of ZDS II (``02_zds_connect.pcap``,
-      ``03_step_3_times.pcap``, ``04_zds_disconnect.pcap``)
+    - Linux ``usbmon`` captures of ZDS II and live eZ80L92 hardware probes.
 """
 
 from __future__ import annotations
@@ -111,11 +124,12 @@ EZ80_PRODUCT_NAMES: dict[int, str] = {
     0x0008: "eZ80F91",
 }
 
-# Conservative chunk size so each bulk memory read response stays well inside a
-# single 512-byte USB 2.0 High-Speed packet (128 B -> 256 hex chars + 9 B overhead).
+# Conservative chunk sizes so each bulk transfer stays well within the Smart
+# Cable's internal buffer and USB 2.0 High-Speed 512 B packet boundary.
 DEFAULT_READ_CHUNK_BYTES: int = 128
+DEFAULT_WRITE_CHUNK_BYTES: int = 128
 
-# Map user-facing register names to ZDI_RW_CTL read command codes.
+# Map user-facing register names to ZDI_RW_CTL read/write command codes.
 READABLE_REGISTERS: dict[str, ZdiRwCtl] = {
     "af": ZdiRwCtl.READ_AF,
     "bc": ZdiRwCtl.READ_BC,
@@ -125,6 +139,19 @@ READABLE_REGISTERS: dict[str, ZdiRwCtl] = {
     "iy": ZdiRwCtl.READ_IY,
     "sp": ZdiRwCtl.READ_SP,
     "pc": ZdiRwCtl.READ_PC,
+}
+
+WRITABLE_REGISTERS: dict[str, ZdiRwCtl] = {
+    "af": ZdiRwCtl.WRITE_AF,
+    "bc": ZdiRwCtl.WRITE_BC,
+    "de": ZdiRwCtl.WRITE_DE,
+    "hl": ZdiRwCtl.WRITE_HL,
+    "ix": ZdiRwCtl.WRITE_IX,
+    "iy": ZdiRwCtl.WRITE_IY,
+    "sp": ZdiRwCtl.WRITE_SP,
+    "spl": ZdiRwCtl.WRITE_SP,
+    "sps": ZdiRwCtl.WRITE_SP,
+    "pc": ZdiRwCtl.WRITE_PC,
 }
 
 
@@ -220,18 +247,22 @@ def _unpack_u24_le(data: bytes) -> int:
 
 
 class Ez80ZdiTarget(TargetBackend):
-    """eZ80 2-wire ZDI target controller driven through ``SmartCableSession``."""
+    """Board-agnostic eZ80 2-wire ZDI target controller over ``SmartCableSession``."""
 
     def __init__(
         self,
         session: SmartCableSession,
         *,
         read_chunk_bytes: int = DEFAULT_READ_CHUNK_BYTES,
+        write_chunk_bytes: int = DEFAULT_WRITE_CHUNK_BYTES,
     ) -> None:
-        if read_chunk_bytes <= 0 or read_chunk_bytes > 0xFF:
-            raise ValueError("read_chunk_bytes must be between 1 and 255.")
+        if read_chunk_bytes <= 0 or read_chunk_bytes > 0xFE:
+            raise ValueError("read_chunk_bytes must be between 1 and 254.")
+        if write_chunk_bytes <= 0 or write_chunk_bytes > 0xFF:
+            raise ValueError("write_chunk_bytes must be between 1 and 255.")
         self._session = session
         self._read_chunk_bytes = read_chunk_bytes
+        self._write_chunk_bytes = write_chunk_bytes
 
     @property
     def session(self) -> SmartCableSession:
@@ -239,23 +270,7 @@ class Ez80ZdiTarget(TargetBackend):
         return self._session
 
     def connect(self, *, reset: bool = True) -> ZdiStatus:
-        """Initialize eZ80 ZDI mode on the cable, optionally reset, and halt CPU.
-
-        Follows the exact initialization sequence captured from ZDS II
-        (``02_zds_connect.pcap`` packets #08, #09, #12):
-            1. Query cable capabilities (``.#$``).
-            2. Configure eZ80 ZDI mode (``RED=01``) and timing (``REA=00000064``).
-            3. Configure ZDI pin/interface registers (``RF0–RFD``), optionally
-               assert ``ZDI_RESET`` (``R11=80``), wait for ``ZDI_STAT != 0xFF``,
-               and assert ``BRK_NEXT`` (``R10=80``) to halt the eZ80.
-
-        Returns:
-            ``ZdiStatus`` read immediately after entering ZDI DEBUG mode.
-
-        Raises:
-            TargetError: If the target does not respond (``ZDI_STAT == 0xFF``)
-                or fails to halt.
-        """
+        """Initialize eZ80 ZDI mode on the cable, optionally reset, and halt CPU."""
         self._session.query_capabilities()
         self._session.configure_zdi_timing()
 
@@ -287,11 +302,7 @@ class Ez80ZdiTarget(TargetBackend):
         return self.read_status()
 
     def disconnect(self) -> None:
-        """Release ZDI break control and place the Smart Cable in idle state.
-
-        Matches ``04_zds_disconnect.pcap`` packets #04 and #07:
-        ``V04=V04&87R10=V04`` followed by ``RF0=0``.
-        """
+        """Release ZDI break control and place the Smart Cable in idle state."""
         self._session.execute("V04=V04&87R10=V04")
         self._session.execute("RF0=0")
 
@@ -320,15 +331,17 @@ class Ez80ZdiTarget(TargetBackend):
         self._session.execute("V04=80R10=V04")
         return self.read_status()
 
-    def read_pc(self) -> int:
-        """Read the current 24-bit Program Counter (handling both ADL and Z80 modes).
+    def go(self) -> None:
+        """Clear ``BRK_NEXT`` (bit 7 of ``ZDI_BRK_CTL``) to resume CPU execution."""
+        self._session.execute("V04=V04&7FR10=V04")
 
-        Engineering rationale:
-            In Z80 mode (``ADL=0``), ``ZDI_RW_CTL=0x07`` returns the 16-bit PC in
-            ``{R11, R10}`` while the upper address byte is governed by ``MBASE``
-            (``ZDI_RW_CTL=0x00``, ``R12``). This matches the exact ZDS II script
-            observed in ``02_zds_connect.pcap`` and ``03_step_3_times.pcap``.
-        """
+    def set_adl(self, enabled: bool) -> None:
+        """Set (``ZDI_RW_CTL=0x08``) or clear (``ZDI_RW_CTL=0x09``) 24-bit ADL mode."""
+        cmd = ZdiRwCtl.SET_ADL if enabled else ZdiRwCtl.RESET_ADL
+        self._session.execute(f"R16={int(cmd):02X}")
+
+    def read_pc(self) -> int:
+        """Read the current 24-bit Program Counter (handling both ADL and Z80 modes)."""
         script = (
             "V00=(R03&10)?08:09R16=08R16=07.[]=R10[]=R11[]=R12"
             "{:\\(V00==08)R16=00[2]=R12\\1}R16=V00$"
@@ -337,12 +350,7 @@ class Ez80ZdiTarget(TargetBackend):
         return _unpack_u24_le(resp.data)
 
     def read_register(self, name: str) -> int:
-        """Read a single named CPU register (``af``, ``bc``, ``de``, ``hl``, ``ix``, ``iy``, ``sp``, ``pc``).
-
-        Note:
-            For ``af``, the returned 24-bit value is ``(MBASE << 16) | (F << 8) | A``
-            per PS0130 Table 96 (``ZDI_RD_U=MBASE, ZDI_RD_H=F, ZDI_RD_L=A``).
-        """
+        """Read a single named CPU register (``af``, ``bc``, ``de``, ``hl``, ``ix``, ``iy``, ``sp``, ``pc``)."""
         key = name.lower()
         if key == "pc":
             return self.read_pc()
@@ -358,13 +366,45 @@ class Ez80ZdiTarget(TargetBackend):
         resp = self._session.execute(script)
         return _unpack_u24_le(resp.data)
 
-    def read_registers(self) -> Ez80Registers:
-        """Read the full primary eZ80 register set in a single batched script.
+    def write_register(self, name: str, value: int) -> None:
+        """Write a 24-bit (or 16-bit for ``sps``) value to a named eZ80 register.
 
-        Reads ``ZDI_STAT`` (for ``ADL``), ``{MBASE, F, A}``, ``BC``, ``DE``,
-        ``HL``, ``IX``, ``IY``, ``SPL`` (with ``ADL=1``), ``SPS`` (with ``ADL=0``),
-        and ``PC``, then restores the CPU's original ``ADL`` mode.
+        Register notes (PS0130 Table 96):
+            - ``af`` writes ``{MBASE=value[23:16], F=value[15:8], A=value[7:0]}``.
+            - ``spl`` forces ``ADL=1`` during the write, ``sps`` forces ``ADL=0``,
+              and ``sp`` writes whichever stack pointer matches the current ``ADL``
+              mode; original ``ADL`` is restored afterward.
         """
+        key = name.lower()
+        if key not in WRITABLE_REGISTERS:
+            valid = ", ".join(sorted(WRITABLE_REGISTERS))
+            raise ValueError(f"Unknown eZ80 register {name!r}; expected one of: {valid}.")
+        if value < 0 or value > 0xFFFFFF:
+            raise ValueError(f"Register value 0x{value:X} out of 24-bit range.")
+
+        val_l = value & 0xFF
+        val_h = (value >> 8) & 0xFF
+        val_u = (value >> 16) & 0xFF
+        rw_cmd = int(WRITABLE_REGISTERS[key])
+
+        if key == "sps":
+            mode_prefix = "R16=09"
+        elif key == "sp":
+            mode_prefix = ""
+        else:
+            mode_prefix = "R16=08"
+
+        script = (
+            "V00=(R03&10)?08:09"
+            f"{mode_prefix}"
+            f"R15={val_u:02X}R14={val_h:02X}R13={val_l:02X}"
+            f"R16={rw_cmd:02X}"
+            "R16=V00"
+        )
+        self._session.execute(script)
+
+    def read_registers(self) -> Ez80Registers:
+        """Read the full primary eZ80 register set in a single batched script."""
         script = (
             "V00=R03V01=(V00&10)?08:09"
             ".[]=V00"
@@ -381,7 +421,6 @@ class Ez80ZdiTarget(TargetBackend):
             "R16=V01$"
         )
         resp = self._session.execute(script)
-        # Expected payload: 1 (STAT) + 8*3 (AF..PC) + 2 (SPS) = 27 bytes.
         if len(resp.data) != 27:
             raise TargetError(
                 f"Expected 27 bytes from read_registers(), got {len(resp.data)}."
@@ -414,12 +453,7 @@ class Ez80ZdiTarget(TargetBackend):
         )
 
     def step(self) -> int:
-        """Single-step one eZ80 instruction and return the updated 24-bit PC.
-
-        Matches the exact ZDS II single-step script captured in
-        ``03_step_3_times.pcap`` packets #04, #19, and #33:
-            ``R10=81RFA=01R10=V04RFA=0`` followed by reading 24-bit PC.
-        """
+        """Single-step one eZ80 instruction and return the updated 24-bit PC."""
         script = (
             "R10=81RFA=01R10=V04RFA=0"
             "V00=(R03&10)?08:09R16=08R16=07.[]=R10[]=R11[]=R12"
@@ -428,11 +462,87 @@ class Ez80ZdiTarget(TargetBackend):
         resp = self._session.execute(script)
         return _unpack_u24_le(resp.data)
 
+    def stuff_instruction(self, opcode_bytes: bytes) -> None:
+        """Execute a 1–5 byte eZ80 instruction directly via ``ZDI_IS4..IS0``.
+
+        Engineering rationale (PS0130 Table 98):
+            ``ZDI_IS0`` (``0x25``) holds the first opcode byte and triggers
+            immediate execution when written; remaining operand bytes are staged
+            in descending order into ``ZDI_IS1`` (``0x24``) .. ``ZDI_IS4``
+            (``0x21``) *before* writing ``ZDI_IS0``.
+        """
+        if not (1 <= len(opcode_bytes) <= 5):
+            raise ValueError(
+                f"ZDI instruction store accepts 1..5 bytes, got {len(opcode_bytes)}."
+            )
+        # Stage operand bytes from highest IS register down to IS0 (0x25) last.
+        parts: list[str] = []
+        for idx in range(len(opcode_bytes) - 1, -1, -1):
+            reg_addr = int(ZdiReg.IS0) - idx
+            parts.append(f"R{reg_addr:02X}={opcode_bytes[idx]:02X}")
+        self._session.execute("".join(parts))
+
+    def write_io(self, port: int, value: int) -> None:
+        """Write one byte to an eZ80 internal/external I/O port (``0x00..0xFF``).
+
+        Preserves ``AF``, ``PC``, and ``ADL`` by saving them in Smart Cable VM
+        variables, stuffing ``LD A, value`` (``3E <val>``) and
+        ``OUT0 (port), A`` (``ED 39 <port>``) via ``ZDI_IS2..IS0``, then
+        restoring ``AF``, ``PC``, and ``ADL``.
+        """
+        if not (0 <= port <= 0xFF):
+            raise ValueError(f"I/O port 0x{port:X} out of 8-bit range (0x00..0xFF).")
+        if not (0 <= value <= 0xFF):
+            raise ValueError(f"I/O value 0x{value:X} out of 8-bit range (0x00..0xFF).")
+
+        script = (
+            "V00=R03R16=08"
+            "R16=07V07=R10|(R11<<8)|(R12<<10)"
+            "R16=00V06=R10|(R11<<8)|(R12<<10)"
+            f"R24={value:02X}R25=3E"
+            f"R23={port:02X}R24=39R25=ED"
+            "R13=V07R14=V07>>8R15=V07>>10R16=87"
+            "R13=V06R14=V06>>8R15=V06>>10R16=80"
+            "R16=(V00&10)?08:09"
+        )
+        self._session.execute(script)
+
+    def read_io(self, port: int) -> int:
+        """Read one byte from an eZ80 internal/external I/O port (``0x00..0xFF``).
+
+        Matches the exact ``IN0 A, (port)`` (``ED 38 <port>``) sequence observed
+        in ``02_zds_connect.pcap`` packet #56 while preserving ``AF``, ``PC``,
+        and ``ADL``.
+        """
+        if not (0 <= port <= 0xFF):
+            raise ValueError(f"I/O port 0x{port:X} out of 8-bit range (0x00..0xFF).")
+
+        script = (
+            "V00=R03R16=08"
+            "R16=07V07=R10|(R11<<8)|(R12<<10)"
+            "R16=00V06=R10|(R11<<8)|(R12<<10)"
+            f".R23={port:02X}R24=38R25=EDR16=00[]=R10"
+            "R13=V07R14=V07>>8R15=V07>>10R16=87"
+            "R13=V06R14=V06>>8R15=V06>>10R16=80"
+            "R16=(V00&10)?08:09$"
+        )
+        resp = self._session.execute(script)
+        if len(resp.data) != 1:
+            raise TargetError(
+                f"Expected 1 byte from read_io(0x{port:02X}), got {len(resp.data)}."
+            )
+        return resp.data[0]
+
     def read_memory(self, address: int, length: int) -> bytes:
         """Read ``length`` bytes starting at 24-bit ``address`` via ``ZDI_RD_MEM`` (``0x20``).
 
-        Preserves and restores the CPU's original ``PC`` and ``ADL`` mode across
-        each chunked ZDI memory read.
+        Engineering rationale (verified on live eZ80L92 silicon and ZDS II captures):
+            ``ZDI_RD_MEM`` (``0x20``) is pipelined: the first byte shifted out
+            after setting ``PC`` via ``ZDI_RW_CTL=0x87`` is a stale dummy byte,
+            while subsequent reads return ``mem[PC+1], mem[PC+2], ...``. Setting
+            ``PC = (address - 1) & 0xFFFFFF``, reading ``chunk_len + 1`` bytes,
+            and discarding byte 0 yields exact byte-aligned memory contents while
+            preserving and restoring the CPU's original ``PC`` and ``ADL`` mode.
         """
         if address < 0 or address > 0xFFFFFF:
             raise ValueError(f"Address 0x{address:X} out of 24-bit range.")
@@ -446,30 +556,82 @@ class Ez80ZdiTarget(TargetBackend):
         remaining = length
         while remaining > 0:
             chunk_len = min(remaining, self._read_chunk_bytes)
-            addr_l = cursor & 0xFF
-            addr_h = (cursor >> 8) & 0xFF
-            addr_u = (cursor >> 16) & 0xFF
+            prefetch_addr = (cursor - 1) & 0xFFFFFF
+            addr_l = prefetch_addr & 0xFF
+            addr_h = (prefetch_addr >> 8) & 0xFF
+            addr_u = (prefetch_addr >> 16) & 0xFF
+            read_count = chunk_len + 1
 
-            # Save PC -> V07 and ADL -> V06, switch to ADL=1, load start address
-            # into PC, stream `chunk_len` bytes from R20 (ZDI_RD_MEM), then
-            # restore original PC and ADL.
             script = (
                 "R16=07V07=R10|(R11<<8)|(R12<<10)"
                 "V06=(R03&10)>>4"
                 "R16=08"
                 f"R15={addr_u:02X}R14={addr_h:02X}R13={addr_l:02X}R16=87"
-                f".[0:{chunk_len:X}]=R20"
+                f".[0:{read_count:X}]=R20"
                 "R13=V07R14=V07>>8R15=V07>>10R16=87"
                 "R16=(V06&1)?08:09$"
             )
             resp = self._session.execute(script)
-            if len(resp.data) != chunk_len:
+            if len(resp.data) != read_count:
                 raise TargetError(
-                    f"Short memory read at 0x{cursor:06X}: expected {chunk_len} B, "
-                    f"got {len(resp.data)} B."
+                    f"Short memory read at 0x{cursor:06X}: expected {read_count} B "
+                    f"(incl. 1 dummy byte), got {len(resp.data)} B."
                 )
-            result.extend(resp.data)
+            result.extend(resp.data[1:])
             cursor = (cursor + chunk_len) & 0xFFFFFF
             remaining -= chunk_len
 
         return bytes(result)
+
+    def write_memory(
+        self, address: int, data: bytes, *, verify: bool = False
+    ) -> None:
+        """Write ``data`` starting at 24-bit ``address`` via ``ZDI_WR_MEM`` (``0x30``).
+
+        Uses the Smart Cable's inline binary literal ``.[]=<hex_len>:<raw>`` and
+        block register write ``R30=[0:<hex_len>]`` (verified byte-exact on live
+        eZ80L92 SRAM), preserving and restoring ``PC`` and ``ADL`` across chunks.
+        """
+        if address < 0 or address > 0xFFFFFF:
+            raise ValueError(f"Address 0x{address:X} out of 24-bit range.")
+        if not data:
+            return
+
+        payload = bytes(data)
+        cursor = address
+        offset = 0
+        while offset < len(payload):
+            chunk = payload[offset : offset + self._write_chunk_bytes]
+            chunk_len = len(chunk)
+            addr_l = cursor & 0xFF
+            addr_h = (cursor >> 8) & 0xFF
+            addr_u = (cursor >> 16) & 0xFF
+
+            prefix = (
+                "R16=07V07=R10|(R11<<8)|(R12<<10)"
+                "V06=(R03&10)>>4"
+                "R16=08"
+                f"R15={addr_u:02X}R14={addr_h:02X}R13={addr_l:02X}R16=87"
+                f".[]={chunk_len:X}:"
+            ).encode("ascii")
+            suffix = (
+                f"R30=[0:{chunk_len:X}]"
+                "R13=V07R14=V07>>8R15=V07>>10R16=87"
+                "R16=(V06&1)?08:09"
+            ).encode("ascii")
+            self._session.execute(prefix + chunk + suffix)
+
+            cursor = (cursor + chunk_len) & 0xFFFFFF
+            offset += chunk_len
+
+        if verify:
+            actual = self.read_memory(address, len(payload))
+            if actual != payload:
+                for idx, (exp_b, act_b) in enumerate(zip(payload, actual)):
+                    if exp_b != act_b:
+                        mismatch_addr = (address + idx) & 0xFFFFFF
+                        raise TargetError(
+                            f"Memory verify mismatch at 0x{mismatch_addr:06X}: "
+                            f"wrote 0x{exp_b:02X}, read back 0x{act_b:02X}."
+                        )
+                raise TargetError("Memory verify failed due to length mismatch.")

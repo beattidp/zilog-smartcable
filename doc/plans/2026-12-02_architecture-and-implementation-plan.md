@@ -16,8 +16,9 @@
 2. **Multi-Cable Determinism:**
    - Every cable is uniquely identified by its USB `iSerial` string (e.g., `101202-000F`).
    - All library constructors and CLI commands accept `--serial <SERIAL>` (plus optional `--bus` / `--address`), enabling deterministic addressing when two or more cables are connected simultaneously.
-3. **Clean Separation of Concerns (Modular OOP):**
-   - Strictly separate **USB transport**, **Smart Cable script engine**, **target debug protocols** (2-wire eZ80 ZDI vs. future 1-wire Z8 Encore! OCD), **executable image loaders** (`.bin` / Intel `.hex`), and **CLI presentation**.
+3. **Clean Separation of Concerns (Modular OOP — Board-Agnostic Cable Driver):**
+   - Strictly separate **USB transport**, **Smart Cable script engine**, **board-agnostic target debug primitives** (2-wire eZ80 ZDI vs. future 1-wire Z8 Encore! OCD), **executable image loaders** (`.bin` / Intel `.hex`), and **CLI presentation**.
+   - **Board / Memory-Map Context Isolation:** Target processor selection, board-specific memory maps (RAM vs. ROM/Flash regions), chip-select (`CS0–CS3`) setup, and region-aware programming belong in a **higher-level System/Board Context layer** (such as a PlatformIO board definition or external context manager), *not* inside the cable driver itself. `zilog-smartcable` exposes clean atomic silicon primitives (`write_memory`, `read_memory`, `write_register`, `read_registers`, `stuff_instruction`, `read_io`, `write_io`, `halt`, `step`, `go`) that any higher layer can drive.
 4. **Hardware-Safe & Testable:**
    - Every layer above `pyusb` depends on an abstract transport interface so unit and regression tests run deterministically without attached hardware.
    - Optional live hardware tests are isolated behind `@pytest.mark.hardware`.
@@ -128,7 +129,7 @@ zilog-smartcable/
 | :--- | :--- | :--- | :--- |
 | **Phase 0** | *(current)* | Architecture plan, initial `doc/specification.md`, initial `README.md`, `.gitignore`, `.agents/skills/` handoff setup. | Operator review & sign-off |
 | **Phase 1** | `v0.1.0` | `exceptions.py`, `transport.py`, `protocol.py`, `udev/99-zilog-smartcable.rules`, `ez80_zdi.py` (read-only + `connect`/`id`/`status`/`regs`/`read`/`step`/`disconnect`), `cli.py`, full unit tests. | `pytest` passes + live read-only test on eZ80L92 from Linux |
-| **Phase 2** | `v0.2.0` | `write_memory` (`ZDI_WR_MEM`), `stuff_instruction` / `write_io`, `Ez80BoardProfile` (`CS0–CS3` init), `formats.py` (`.bin` & Intel `.hex` with 24-bit Extended Linear Address `04` records), CLI `load`/`run`/`verify` commands, `doc/user-guide.md` with `eZ80 binutils` Makefile examples. | `pytest` passes + live SRAM load, verify, step & execute on eZ80L92 |
+| **Phase 2** | `v0.2.0` | Board-agnostic eZ80 ZDI write/control primitives (`write_memory` via `ZDI_WR_MEM`, `write_register`, `stuff_instruction`, `read_io`/`write_io`, `go`), `formats.py` (`.bin` & Intel `.hex` with 24-bit Extended Linear Address `04` records), CLI `write`/`load`/`verify`/`io-read`/`io-write`/`set-reg`/`go` commands, and `doc/user-guide.md` with `eZ80 binutils` & PlatformIO examples. | `pytest` passes + live SRAM write/readback & IO verification on eZ80L92 |
 | **Phase 3** | `v0.3.0` | Hardware breakpoints (`ZDI_ADDR0..3`), `go`/`halt` polling, GDB Remote Serial Protocol (RSP) stub feasibility assessment (optional future integration with `ez80-gdb` if desired). | Unit + live hardware breakpoint test |
 | **Phase 4** | `v0.4.0` | Z8 Encore! `usbmon` capture, `Z8EncoreOcdTarget` backend (`RED` mode + 1-wire OCD), dual-cable orchestration by `iSerial` (eZ80 master + Z8 Encore! slave). | Unit + live dual-cable test |
 

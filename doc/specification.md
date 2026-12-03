@@ -109,5 +109,9 @@ The USB Smart Cable runs an embedded expression/script interpreter. **All numeri
 | **Read ZDI_STAT** | `.[]=R03$` | `000000` + `90` |
 | **Read 24-bit PC** | `V00=(R03&10)?08:09R16=08R16=07.[]=R10[]=R11[]=R12{:\(V00==08)R16=00[2]=R12\1}R16=V00$` | `000000` + `<PC_L><PC_H><PC_U>` |
 | **Single-Step** | `R10=81RFA=01R10=V04RFA=0` (+ Read PC) | `000000` + stepped PC |
-| **Block Read Memory** | Save PC/ADL → set PC → `.[0:<len>]=R20` → restore PC/ADL → `$` | `000000` + `<hex bytes>` |
+| **Block Read Memory** | Save PC/ADL → set PC to `(addr - 1) & 0xFFFFFF` → `.[0:<len+1>]=R20` → restore PC/ADL → `$` (discard dummy byte 0) | `000000` + `<dummy><hex bytes>` |
+| **Block Write Memory** | Save PC/ADL → set PC to `addr` → `.[]=<len>:<raw>R30=[0:<len>]` → restore PC/ADL | `000000` (verified byte-exact on eZ80L92 SRAM) |
+| **Read I/O Port** | Save PC/AF/ADL → `.R23=<port>R24=38R25=EDR16=00[]=R10` → restore PC/AF/ADL → `$` | `000000` + `<byte>` |
+| **Write I/O Port** | Save PC/AF/ADL → `R24=<val>R25=3ER23=<port>R24=39R25=ED` → restore PC/AF/ADL | `000000` |
+| **Go (Resume)** | `V04=V04&7FR10=V04` | `000000` |
 | **Disconnect** | `V04=V04&87R10=V04`, then `RF0=0` | `000000`, `000000` |

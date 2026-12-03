@@ -1,8 +1,8 @@
 # zilog-smartcable
 
-Native Linux userspace driver and CLI for the **Zilog USB Smart Cable** (`04e3:0001`), supporting **eZ80** (2-wire ZDI, starting with eZ80L92 and `eZ80 binutils` workflows) with **Z8 Encore!** (1-wire OCD) and multi-cable (`iSerial`) orchestration planned.
+Native Linux userspace driver and CLI for the **Zilog USB Smart Cable** (`04e3:0001`), providing board-agnostic **eZ80** (2-wire ZDI) primitives for **`eZ80 binutils`** and **PlatformIO** workflows, with **Z8 Encore!** (1-wire OCD) and multi-cable (`iSerial`) orchestration planned.
 
-> **Current Milestone:** Phase 1 (`v0.1.0`) — USB transport, Smart Cable framing/session, `udev` rule, and read-only/single-step eZ80 ZDI CLI.
+> **Current Milestone:** Phase 2 (`v0.2.0`) — Full board-agnostic eZ80 ZDI read/write/IO/register/execution primitives, `.bin`/Intel `.hex` loaders, and CLI (live-verified on eZ80L92).
 
 ## Setup (Linux)
 
@@ -12,7 +12,6 @@ Native Linux userspace driver and CLI for the **Zilog USB Smart Cable** (`04e3:0
    sudo udevadm control --reload-rules
    sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=04e3
    ```
-   *(Unplug and replug the cable once if it was already attached.)*
 
 2. **Activate the `pyenv` virtual environment and install dependencies:**
    ```bash
@@ -23,25 +22,18 @@ Native Linux userspace driver and CLI for the **Zilog USB Smart Cable** (`04e3:0
 ## Quickstart CLI
 
 ```bash
-# List all connected Zilog USB Smart Cables (shows iSerial for multi-cable setups)
 python -m zilog_smartcable list
-
-# Query Smart Cable firmware version, capabilities, and status
 python -m zilog_smartcable info
-
-# Connect to eZ80 target and read ZDI silicon ID (use --serial <ID> if multiple cables)
 python -m zilog_smartcable id
-
-# Dump CPU registers, read memory, or single-step
 python -m zilog_smartcable regs
 python -m zilog_smartcable read 0x000000 64
-python -m zilog_smartcable step -n 3
+python -m zilog_smartcable load build/firmware.hex --verify --run
 ```
 
 ## Documentation
 
-- **Architecture & Implementation Plan:** [doc/plans/2026-12-02_architecture-and-implementation-plan.md](doc/plans/2026-12-02_architecture-and-implementation-plan.md)
+- **User Guide:** [doc/user-guide.md](doc/user-guide.md)
 - **Protocol Specification:** [doc/specification.md](doc/specification.md)
-- **Feature Reference:** [doc/features/01_transport-protocol-and-ez80-readonly.md](doc/features/01_transport-protocol-and-ez80-readonly.md)
-- **User Guide:** `doc/user-guide.md` *(slated for Phase 2 alongside SRAM load/run & `eZ80 binutils` Makefile examples)*
+- **Architecture & Implementation Plan:** [doc/plans/2026-12-02_architecture-and-implementation-plan.md](doc/plans/2026-12-02_architecture-and-implementation-plan.md)
+- **Feature References:** [01_transport-protocol-and-ez80-readonly.md](doc/features/01_transport-protocol-and-ez80-readonly.md), [02_ez80-write-io-and-image-loader.md](doc/features/02_ez80-write-io-and-image-loader.md)
 - **Session Worklogs:** [doc/worklogs/](doc/worklogs/)
