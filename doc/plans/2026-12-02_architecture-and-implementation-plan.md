@@ -144,8 +144,8 @@ zilog-smartcable/
 
 ---
 
-## 6. Open Decisions for Review
+## 6. Design Decisions
 
-1. **`STATE.md` in Git:** Should `STATE.md` in `zilog-smartcable` be added to `.gitignore` (local-only handoff state) or committed?
-2. **Board Profile Format:** For eZ80L92 external memory (`CS0–CS3`, `SPL`/`SPS`) initialization, do you prefer a built-in Python preset + simple JSON config file (zero extra dependencies) or YAML?
-3. **Write-Memory Verification:** Before Phase 2's `write_memory`, would you like us to test `R30` (`ZDI_WR_MEM`) directly on your eZ80L92 SRAM once Phase 1 is running on Linux, or capture one ZDS II download `.pcap` first to confirm ZDS II's exact write chunking?
+1. **`STATE.md` in Git (Decided):** Track `STATE.md` in Git (do not add to `.gitignore`).
+2. **Board Profile Format (Pending Choice):** Declarative external-bus / CPU init config (`CS0–CS3` `0xA8–0xB3`, `CS0–CS3` BMC `0xF0–0xF3`, `RAM_CTL`/`FLASH_CTRL`, initial `PC`/`SPL`/`SPS`/`ADL`) — JSON (Python stdlib, zero extra dependencies) vs. YAML (`PyYAML`).
+3. **Write-Memory Verification (Decided):** Validate `R30` (`ZDI_WR_MEM`) directly on the attached eZ80L92 board's SRAM once Phase 1 is operational on Linux.
