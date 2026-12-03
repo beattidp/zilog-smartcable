@@ -62,6 +62,19 @@
 ### Summary
 - Updated [2026-12-02_architecture-and-implementation-plan.md](../plans/2026-12-02_architecture-and-implementation-plan.md) to capture the ultimate goal of integrating `eZ80 binutils` + `zilog-smartcable` into PlatformIO (`upload_command` for Phase 2 CLI load/run/verify and GDB RSP server for Phase 3 debugging).
 
+## 20:45–20:48 MST — Live Hardware Verification & Bug Fix: Smart Cable Response RLE Decoding
+
+- **Date:** 2026-12-02
+- **Time:** 20:48 MST
+- **Agent:** Antigravity
+- **User:** `beattidp`
+
+### Bug & Root Cause
+- **Symptom:** After `70-zilog-smartcable.rules` enabled live USB access, `info`, `id`, and `status` succeeded (`Firmware Rev 1.80`, `eZ80L92 ID=0x0006 Rev=0xAA`), but `regs` failed with `Odd-length hex payload (27 chars)` and `read 0x000000 32` failed with `Non-ASCII bytes ... 0x81`.
+- **Root Cause:** The Smart Cable firmware compresses runs of identical bytes inline inside its ASCII-hex response stream using Run-Length Encoding (RLE): `0x01..0x0F` + 2 hex chars for 1–15 repeats, and `0x80|K` + `K`-byte big-endian count + 2 hex chars for ≥16 repeats (`0x81` for 16–255, `0x82` for 256–65535). Our initial captures had high-entropy memory (`34 3F 4B...`) so no RLE tokens appeared until live testing hit repeated `0x55` registers and `0xC9` memory.
+- **Fix:** Implemented `decode_rle_hex_payload()` in `zilog_smartcable/protocol.py`, added regression tests in `tests/test_protocol.py` using exact captured RLE frames, updated `doc/specification.md`, and verified `regs`, `read`, and `step` live on the eZ80L92.
+
+
 
 
 

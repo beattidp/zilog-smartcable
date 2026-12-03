@@ -69,12 +69,88 @@ def encode_script_frame(script: str | bytes) -> bytes:
     return total_len.to_bytes(FRAME_HEADER_LEN, "little") + body
 
 
+def _parse_hex_byte(buf: bytes, pos: int, *, status_hex: str, raw_frame: bytes) -> int:
+    """Decode two ASCII hexadecimal characters at ``buf[pos:pos+2]`` into a byte."""
+    if pos + 2 > len(buf):
+        raise CableProtocolError(
+            f"Truncated hex byte at payload offset {pos}.",
+            status_hex=status_hex,
+            raw_response=raw_frame,
+        )
+    try:
+        return int(buf[pos : pos + 2].decode("ascii"), 16)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise CableProtocolError(
+            f"Invalid ASCII hex byte at payload offset {pos}: {buf[pos : pos + 2]!r}",
+            status_hex=status_hex,
+            raw_response=raw_frame,
+        ) from exc
+
+
+def decode_rle_hex_payload(
+    payload: bytes,
+    *,
+    status_hex: str = STATUS_OK,
+    raw_frame: bytes = b"",
+) -> bytes:
+    """Decode the Smart Cable's RLE-compressed ASCII-hex payload stream.
+
+    Wire format (verified directly against firmware v1.80 on live hardware):
+        - Standard byte: 2 ASCII hex chars (``'0'-'9'``, ``'A'-'F'``) -> 1 byte.
+        - Short RLE (``0x01 <= b <= 0x0F``): repeat count = ``b`` (1..15),
+          followed immediately by 2 ASCII hex chars for the repeated byte.
+        - Extended RLE (``b >= 0x80``): ``n = b & 0x7F`` following bytes form a
+          big-endian unsigned repeat count (e.g., ``0x81 0x40`` = 64,
+          ``0x82 0x01 0x2C`` = 300), followed by 2 ASCII hex chars for the
+          repeated byte.
+    """
+    out = bytearray()
+    i = 0
+    n = len(payload)
+    while i < n:
+        b = payload[i]
+        if 0x01 <= b <= 0x1F:
+            count = b
+            val = _parse_hex_byte(
+                payload, i + 1, status_hex=status_hex, raw_frame=raw_frame
+            )
+            out.extend(bytes([val]) * count)
+            i += 3
+        elif b >= 0x80:
+            count_len = b & 0x7F
+            if count_len == 0 or i + 1 + count_len > n:
+                raise CableProtocolError(
+                    f"Malformed extended RLE token 0x{b:02X} at payload offset {i}.",
+                    status_hex=status_hex,
+                    raw_response=raw_frame,
+                )
+            count = int.from_bytes(payload[i + 1 : i + 1 + count_len], "big")
+            val = _parse_hex_byte(
+                payload,
+                i + 1 + count_len,
+                status_hex=status_hex,
+                raw_frame=raw_frame,
+            )
+            out.extend(bytes([val]) * count)
+            i += 1 + count_len + 2
+        else:
+            val = _parse_hex_byte(
+                payload, i, status_hex=status_hex, raw_frame=raw_frame
+            )
+            out.append(val)
+            i += 2
+    return bytes(out)
+
+
 def decode_response_frame(frame: bytes) -> CableResponse:
     """Decode a length-prefixed IN frame from ``EP 0x81 IN``.
 
+    Supports both plain ASCII-hex payloads and Smart Cable RLE-compressed
+    ASCII-hex runs (short ``0x01..0x0F`` and extended ``0x81``/``0x82``).
+
     Raises:
-        CableProtocolError: If the frame header length mismatches, the payload is
-            too short to contain the 6-character status field, or hex decoding fails.
+        CableProtocolError: If the frame header length mismatches, the status
+            prefix is non-ASCII or truncated, or payload decoding fails.
     """
     if len(frame) < FRAME_HEADER_LEN + STATUS_HEX_LEN:
         raise CableProtocolError(
@@ -90,34 +166,24 @@ def decode_response_frame(frame: bytes) -> CableResponse:
             raw_response=frame,
         )
 
+    status_raw = frame[FRAME_HEADER_LEN : FRAME_HEADER_LEN + STATUS_HEX_LEN]
     try:
-        ascii_body = frame[FRAME_HEADER_LEN:].decode("ascii")
+        status_hex = status_raw.decode("ascii").upper()
     except UnicodeDecodeError as exc:
         raise CableProtocolError(
-            f"Non-ASCII bytes in Smart Cable response: {exc}",
+            f"Non-ASCII bytes in Smart Cable status prefix: {exc}",
             raw_response=frame,
         ) from exc
 
-    status_hex = ascii_body[:STATUS_HEX_LEN].upper()
-    data_hex = ascii_body[STATUS_HEX_LEN:].upper()
-
-    if len(data_hex) % 2 != 0:
-        raise CableProtocolError(
-            f"Odd-length hex payload ({len(data_hex)} chars) in cable response.",
-            status_hex=status_hex,
-            raw_response=frame,
-        )
-
-    try:
-        data = bytes.fromhex(data_hex) if data_hex else b""
-    except ValueError as exc:
-        raise CableProtocolError(
-            f"Invalid hex payload in Smart Cable response: {exc}",
-            status_hex=status_hex,
-            raw_response=frame,
-        ) from exc
-
-    return CableResponse(status_hex=status_hex, data_hex=data_hex, data=data)
+    payload_raw = frame[FRAME_HEADER_LEN + STATUS_HEX_LEN :]
+    data = decode_rle_hex_payload(
+        payload_raw, status_hex=status_hex, raw_frame=frame
+    )
+    return CableResponse(
+        status_hex=status_hex,
+        data_hex=data.hex().upper(),
+        data=data,
+    )
 
 
 def encode_response_frame(data: bytes = b"", status_hex: str = STATUS_OK) -> bytes:

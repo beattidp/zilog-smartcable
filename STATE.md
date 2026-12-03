@@ -1,27 +1,22 @@
 # Project State (`zilog-smartcable`)
 
 ## Current Goal
-Validate Phase 1 (`v0.1.0`) live against the connected eZ80L92 board on native Linux, then begin Phase 2 (`v0.2.0`: `ZDI_WR_MEM` memory writes, `Ez80BoardProfile` JSON + `ez80l92-dev` preset, `.bin`/Intel `.hex` loaders, and `doc/user-guide.md`).
+Begin Phase 2 (`v0.2.0`): implement `write_memory()` (`ZDI_WR_MEM = 0x30`), `stuff_instruction()` / `write_io()` / `read_io()`, `Ez80BoardProfile` (JSON + built-in `ez80l92-dev` preset), `.bin`/Intel `.hex` loaders, CLI `load`/`run`/`verify` commands, and `doc/user-guide.md`.
 
 ## Completed Recently
-- Implemented Phase 1 (`v0.1.0`) native Linux userspace driver:
-  - `zilog_smartcable/exceptions.py`, `transport.py`, `protocol.py`, `targets/base.py`, `targets/ez80_zdi.py`, `cli.py`.
-  - Added `udev/99-zilog-smartcable.rules` and `pyproject.toml`.
-  - Added 12 unit tests in `tests/` (all passing via `pytest -v`).
-  - Verified live USB enumeration via `python -m zilog_smartcable list` (`Bus 003 Device 012`, serial `101202-000F`, rev `1.80`).
-- Documented Phase 1 in `doc/features/01_transport-protocol-and-ez80-readonly.md`, `doc/specification.md`, `README.md`, and `doc/worklogs/2026-12-02_session-worklog.md`.
+- Fixed `udev` rule ordering (`99-` -> `70-zilog-smartcable.rules` + `MODE="0660", GROUP="plugdev", TAG+="uaccess"`) and verified non-root USB access.
+- Discovered and implemented the Smart Cable's inline Run-Length Encoding (RLE) response decoder (`0x01..0x0F`, `0x81`, `0x82` big-endian) in `zilog_smartcable/protocol.py` with regression tests in `tests/test_protocol.py` and updated `doc/specification.md`.
+- Verified **all Phase 1 CLI commands live on real eZ80L92 hardware** (`info`, `id`, `status`, `regs`, `read 0x000000 32`, `step -n 3`) and 13/13 unit tests passing (`pytest -v`).
 
 ## In Progress / Blockers
-- Replace `/etc/udev/rules.d/99-zilog-smartcable.rules` with `udev/70-zilog-smartcable.rules` (must be `< 73` so `73-seat-late.rules` applies `uaccess`, plus `GROUP="plugdev", MODE="0660"`), then run live `info`/`id`/`regs`/`read`/`step` smoke tests.
+- None. Phase 1 is verified end-to-end on live hardware.
 
 ## Exact Next Step
-Replace the installed udev rule with `70-zilog-smartcable.rules`, trigger udev, and run:
-`python -m zilog_smartcable info && python -m zilog_smartcable id && python -m zilog_smartcable regs`
+Implement Phase 2 (`zilog_smartcable/targets/ez80_board.py`, `write_memory`/`stuff_instruction`/`write_io` in `ez80_zdi.py`, `zilog_smartcable/formats.py`, CLI `load`/`run`/`verify`, unit tests, and live SRAM write/readback test on the eZ80L92).
 
 ## Active Files
-- `zilog_smartcable/transport.py`
 - `zilog_smartcable/protocol.py`
 - `zilog_smartcable/targets/ez80_zdi.py`
 - `zilog_smartcable/cli.py`
-- `doc/plans/2026-12-02_architecture-and-implementation-plan.md`
 - `doc/specification.md`
+- `doc/plans/2026-12-02_architecture-and-implementation-plan.md`

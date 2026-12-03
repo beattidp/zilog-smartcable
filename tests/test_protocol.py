@@ -52,3 +52,25 @@ def test_session_firmware_version_and_status() -> None:
         assert session.read_cable_status() == 0x20
         assert tx.sent_frames[0] == encode_script_frame(".[]=REF[]=REE$")
         assert tx.sent_frames[1] == encode_script_frame(".[]=REC$")
+
+
+def test_decode_response_frame_handles_short_and_extended_rle() -> None:
+    """Regression test for live Smart Cable RLE tokens (0x01..0x0F, 0x81, 0x82)."""
+    # Exact live response from `regs`: 15 repeated 0x55 bytes encoded as \x0f55
+    regs_raw = b"$\x00\x0000000080005500\x0f550000C0000000FFFF"
+    regs_resp = decode_response_frame(regs_raw)
+    assert regs_resp.ok
+    assert len(regs_resp.data) == 27
+    assert regs_resp.data[4:19] == b"\x55" * 15
+
+    # Exact live response from `read 0x000000 32`: 29 repeated 0xC9 encoded as \x81\x1dC9
+    mem32_body = b"000000000001\x81\x1dC9"
+    mem32_raw = (3 + len(mem32_body)).to_bytes(3, "little") + mem32_body
+    mem32_resp = decode_response_frame(mem32_raw)
+    assert mem32_resp.data == b"\x00\x00\x01" + (b"\xC9" * 29)
+
+    # Exact live response for 300 (0x012C) repeated 0xAA encoded as \x82\x01\x2cAA
+    rle300_body = b"000000\x82\x01,AA"
+    rle300_raw = (3 + len(rle300_body)).to_bytes(3, "little") + rle300_body
+    rle300_resp = decode_response_frame(rle300_raw)
+    assert rle300_resp.data == b"\xAA" * 300

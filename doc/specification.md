@@ -30,9 +30,12 @@ Offset  Size  Description
 ```
 
 - **Host → Cable (`EP 0x02 OUT`):** NUL-terminated (`0x00`) ASCII command script (may embed inline binary literals).
-- **Cable → Host (`EP 0x81 IN`):** ASCII uppercase hexadecimal string (not NUL-terminated):
+- **Cable → Host (`EP 0x81 IN`):** ASCII uppercase hexadecimal string with **inline run-length encoding (RLE)** (not NUL-terminated):
   - First **6 ASCII hex characters** = 3-byte status code (`"000000"` = success).
-  - Remaining characters = hex-encoded contents of the script output buffer `[]` (when flushed by `$`).
+  - Remaining bytes = hex-encoded contents of the script output buffer `[]` (when flushed by `$`), where repeated bytes are compressed inline:
+    - **Literal byte:** 2 ASCII hex characters (`0–9`, `A–F`).
+    - **Short RLE (`0x01`–`0x0F`):** Single binary byte `N` (`1..15`) followed by 2 ASCII hex characters representing the byte repeated `N` times (e.g. `\x0f55` = 15× `0x55`).
+    - **Extended RLE (`0x81`, `0x82`, ...):** Control byte `0x80 | K` followed by a `K`-byte **big-endian** unsigned repeat count `N`, followed by 2 ASCII hex characters (e.g. `\x81\x40C9` = 64× `0xC9`; `\x82\x01\x2cAA` = 300× `0xAA`).
 
 ---
 
