@@ -1,28 +1,23 @@
 # Project State (`zilog-smartcable`)
 
 ## Current Goal
-Phase 2 (`v0.2.0`) is complete and live-verified on the eZ80L92. Ready for Phase 3 (`v0.3.0`: hardware breakpoints `ZDI_ADDR0..3`, `go`/`halt` polling, and GDB Remote Serial Protocol stub for PlatformIO debugging) or Phase 4 (Z8 Encore! 1-wire OCD capture & backend).
+**Phase 4 (`Z8 Encore!` 1-wire OCD):** Decode Z8 Encore! 1-wire `DBG` mode and on-chip Flash programming from `../zilog-tools/captures/z8encore/*.pcap`, then implement `Z8EncoreOcdTarget` (`zilog_smartcable/targets/z8_encore_ocd.py`) alongside multi-cable (`--serial`) support.
 
 ## Completed Recently
-- Refined architecture to keep `zilog-smartcable` strictly **board- and memory-map-agnostic** (board/chip-select/memory-map context belongs in a higher layer such as PlatformIO).
-- Caught and fixed eZ80 `ZDI_RD_MEM` (`0x20`) prefetch dummy-byte bug (`PC = (addr - 1) & 0xFFFFFF`, read `len + 1`, discard byte 0) with regression test.
-- Implemented Phase 2 (`v0.2.0`) in `zilog_smartcable/`:
-  - `write_memory()` (`ZDI_WR_MEM = 0x30`), `write_register()`, `set_adl()`, `stuff_instruction()`, `write_io()`, `read_io()`, and `go()` in `targets/ez80_zdi.py`.
-  - `.bin` and Intel `.hex` (24-bit Extended Linear Address `04`) loaders in `formats.py`.
-  - CLI `write`, `load`, `verify`, `io-read`, `io-write`, `set-reg`, `go` commands.
-  - Authored `doc/user-guide.md`, `doc/features/02_ez80-write-io-and-image-loader.md`, and updated `doc/specification.md` & `README.md`.
-- Verified **20/20 unit tests passing** (`pytest -v`) and **live eZ80L92 verification** (`IO R/W`, `REG R/W`, 260-byte multi-chunk `MEM W/V` + restore).
+- Completed and tagged **Phase 1 (`v0.1.0`)** and **Phase 2 (`v0.2.0`, HEAD `f97590d`)**:
+  - Board-agnostic `Ez80ZdiTarget` (`connect`, `disconnect`, `read_device_id`, `read_status`, `halt`, `step`, `go`, `read_registers`, `write_register`, `set_adl`, `read_memory` with prefetch fix, `write_memory` with verify, `stuff_instruction`, `read_io`, `write_io`).
+  - Inline RLE response decoder in `protocol.py`, `.bin`/Intel `.hex` loaders in `formats.py`, full CLI, `doc/user-guide.md`, and 20/20 unit tests passing.
+  - Verified live on eZ80L92 hardware (`IO R/W`, `REG R/W`, 260-byte multi-chunk SRAM `write_memory(verify=True)` + restore).
 
 ## In Progress / Blockers
-- None.
+- Waiting on Z8 Encore! `usbmon` captures in `../zilog-tools/captures/z8encore/` (see `../zilog-tools/doc/plans/2026-12-03_z8-encore-capture-plan.md`).
 
 ## Exact Next Step
-Decide next priority: (a) Phase 3 (`v0.3.0` hardware breakpoints + GDB RSP server for PlatformIO), (b) building a higher-level board/memory-map context + PlatformIO integration prototype in `zilog-tools`, or (c) Phase 4 (`Z8 Encore!` `usbmon` capture & 1-wire OCD backend).
+Once `../zilog-tools/captures/z8encore/*.pcap` arrive, dissect them to map Z8 Encore! `RED` mode, OCD commands, and Flash programming, document in `doc/specification.md`, and implement `zilog_smartcable/targets/z8_encore_ocd.py`.
 
 ## Active Files
+- `zilog_smartcable/targets/base.py`
 - `zilog_smartcable/targets/ez80_zdi.py`
-- `zilog_smartcable/formats.py`
-- `zilog_smartcable/cli.py`
-- `doc/user-guide.md`
+- `zilog_smartcable/protocol.py`
 - `doc/specification.md`
-- `doc/plans/2026-12-02_architecture-and-implementation-plan.md`
+- `../zilog-tools/doc/plans/2026-12-03_z8-encore-capture-plan.md`
