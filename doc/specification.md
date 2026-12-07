@@ -102,7 +102,7 @@ The USB Smart Cable runs an embedded expression/script interpreter. **All numeri
 
 | Operation | Verified Smart Cable Script | Observed Response |
 | :--- | :--- | :--- |
-| **Cable Query** | `.#$` | `000000` + `0102FF20002000` |
+| **Cable Query** | `.#$` | `000000` + `0102FF20002000` (`[0:3]` flags, `[3:5]` big-endian TX buffer `0x2000`=8192 B, `[5:7]` big-endian RX buffer `0x2000`=8192 B) |
 | **Firmware Rev** | `.[]=REF[]=REE$` | `000000` + `0180` |
 | **Connect & Halt** | `RED=01RFB=1RFA=00RF0=0RF2=03RF3=40RF4=03RF5=80RFC=03RFD=20R11=80V00=0{A:_100V00=R03\(V00!=FF)}V04=80R10=V04V00=R03V01=!(V00>>7).[]=(V00!=FF)?((V00&20)?2:V01):3$` | `000000` + `00` (halted) |
 | **Read ZDI ID** | `.[]=R00[]=R01[]=R02$` | `000000` + `0600AA` |

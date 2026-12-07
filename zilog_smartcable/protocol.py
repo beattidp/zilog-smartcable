@@ -27,12 +27,42 @@ STATUS_HEX_LEN: int = 6
 STATUS_OK: str = "000000"
 
 
+DEFAULT_FALLBACK_BUFFER_SIZE: int = 512
+
+
 @dataclass(frozen=True)
 class CableCapabilities:
-    """Decoded response from the Smart Cable ``.#$`` query."""
+    """Decoded response from the Smart Cable ``.#$`` query.
+
+    Observed 7-byte payload on firmware v1.80: ``01 02 FF 20 00 20 00``:
+        - ``raw_bytes[0:3]``: protocol/hardware capability flags
+        - ``raw_bytes[3:5]``: big-endian TX (Host -> Cable) buffer size (``0x2000`` = 8192 B)
+        - ``raw_bytes[5:7]``: big-endian RX (Cable -> Host) buffer size (``0x2000`` = 8192 B)
+    """
 
     raw_hex: str
     raw_bytes: bytes
+    tx_buffer_size: int = DEFAULT_FALLBACK_BUFFER_SIZE
+    rx_buffer_size: int = DEFAULT_FALLBACK_BUFFER_SIZE
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> "CableCapabilities":
+        """Parse ``.#$`` response bytes, falling back safely if shorter than 7 B."""
+        tx_buf = DEFAULT_FALLBACK_BUFFER_SIZE
+        rx_buf = DEFAULT_FALLBACK_BUFFER_SIZE
+        if len(data) >= 7:
+            parsed_tx = int.from_bytes(data[3:5], "big")
+            parsed_rx = int.from_bytes(data[5:7], "big")
+            if parsed_tx >= 128:
+                tx_buf = parsed_tx
+            if parsed_rx >= 128:
+                rx_buf = parsed_rx
+        return cls(
+            raw_hex=data.hex().upper(),
+            raw_bytes=data,
+            tx_buffer_size=tx_buf,
+            rx_buffer_size=rx_buf,
+        )
 
 
 @dataclass(frozen=True)
@@ -261,9 +291,9 @@ class SmartCableSession:
         return response
 
     def query_capabilities(self) -> CableCapabilities:
-        """Execute ``.#$`` to query cable capability bytes."""
+        """Execute ``.#$`` to query cable capability bytes and TX/RX buffer sizes."""
         resp = self.execute(".#$")
-        return CableCapabilities(raw_hex=resp.data_hex, raw_bytes=resp.data)
+        return CableCapabilities.from_bytes(resp.data)
 
     def read_firmware_version(self) -> tuple[int, int]:
         """Read cable firmware version from ``REF`` (major) and ``REE`` (minor BCD).

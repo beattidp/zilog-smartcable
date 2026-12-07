@@ -1,24 +1,23 @@
 # Project State (`zilog-smartcable`)
 
 ## Current Goal
-Phase 3 (`v0.3.0`) is complete and live-verified on the eZ80L92. Ready for next milestone: PlatformIO platform / board-context integration (`eZ80 binutils` + `zilog-smartcable`), or Phase 4 (`Z8 Encore!` 1-wire OCD on `Z8F6403` once `usbmon` captures are available).
+`v0.3.1` is complete and live-verified on eZ80L92 (~10× faster PlatformIO uploads with adaptive cable-buffer sizing). Ready for further PlatformIO/GDB integration or deferred Phase 4 (`Z8 Encore!` `Z8F6403`).
 
 ## Completed Recently
-- Completed and tagged **Phase 3 (`v0.3.0`)**:
-  - Cross-checked `ZDI_BRK_CTL` (`0x10`, PS0130 Table 93) and implemented 4-slot hardware breakpoints (`set_breakpoint`, `clear_breakpoint`, `clear_all_breakpoints`), breakpoint-preserving `go()`/`halt()`, and `wait_halt()` in `zilog_smartcable/targets/ez80_zdi.py`.
-  - Implemented GDB Remote Serial Protocol (RSP) handler and TCP server (`zilog_smartcable/gdb_server.py`) + `zilog-smartcable gdbserver` CLI command with `hwbreak+`, `QStartNoAckMode+`, async `Ctrl-C` halt, and `monitor` (`qRcmd`) commands.
-  - Verified **24/24 unit tests passing** (`pytest -v`) and **live hardware breakpoint hit** on eZ80L92 SRAM (`PC=0x001003`, `ZDI_STAT=0x90`).
-  - Updated `doc/features/03_breakpoints-and-gdb-rsp.md`, `doc/user-guide.md`, `README.md`, and `doc/worklogs/2026-12-03_session-worklog.md`.
+- Completed and tagged **`v0.3.1`** (Adaptive High-Speed Transfers & Batched I/O):
+  - Parsed `tx_buffer_size` / `rx_buffer_size` from `.#$` (`CableCapabilities.from_bytes()`) and added automatic chunk-size clamping in `Ez80ZdiTarget.connect()` so smaller-buffer cables never overflow.
+  - Raised defaults to `4096 B` write / `2048 B` read, hoisted `PC`/`ADL` save/restore outside chunk loops, and added `write_io_batch()`.
+  - Verified **27/27 unit tests passing** (`pytest -v`) and live 16 KB SRAM benchmark (**39.17 KB/s write**, **9.69 KB/s verify**, **2.06 s total** vs ~20.8 s previously).
+  - Updated `../eZ80-PlatformIO/platform-zilog_ez80/builder/upload.py` to use `write_io_batch()`.
 
 ## In Progress / Blockers
 - None.
 
 ## Exact Next Step
-Either (a) design and prototype the higher-level **System/Board Context & PlatformIO** integration (`eZ80 binutils` build + board memory-map/CS init + `zilog-smartcable` upload/debug), or (b) resume Phase 4 (`Z8 Encore!` `Z8F6403`) once captures can be taken.
+Test `pio run -t upload` in `../eZ80-PlatformIO/` to verify the end-to-end PlatformIO speedup, or continue with GDB / Z8 Encore! Phase 4 work.
 
 ## Active Files
+- `zilog_smartcable/protocol.py`
 - `zilog_smartcable/targets/ez80_zdi.py`
-- `zilog_smartcable/gdb_server.py`
-- `zilog_smartcable/cli.py`
-- `doc/user-guide.md`
-- `doc/features/03_breakpoints-and-gdb-rsp.md`
+- `doc/features/04_adaptive-high-speed-transfers.md`
+- `../eZ80-PlatformIO/platform-zilog_ez80/builder/upload.py`

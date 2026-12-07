@@ -179,6 +179,36 @@ def test_hardware_breakpoints_and_wait_halt() -> None:
             target.set_breakpoint(2, 0x003000, ignore_low=True)
 
 
+def test_connect_adapts_chunk_sizes_to_smaller_cable_buffers() -> None:
+    """If a cable reports smaller TX/RX buffers (e.g. 1 KB / 512 B), chunks clamp safely."""
+    tx = MockCableTransport(
+        responses=[
+            encode_response_frame(bytes.fromhex("0102FF04000200")),  # TX=1024, RX=512
+            encode_response_frame(b""),  # configure_zdi_timing
+            encode_response_frame(bytes.fromhex("00")),  # connect halted
+            encode_response_frame(bytes.fromhex("80")),  # ZDI_STAT
+        ]
+    )
+    with SmartCableSession(tx) as session:
+        target = Ez80ZdiTarget(session)  # defaults: write=4096, read=2048
+        target.connect()
+        assert target.write_chunk_bytes == 1024 - 256  # 768 B
+        assert target.read_chunk_bytes == (512 - 64) // 2  # 224 B
+
+
+def test_write_io_batch_packs_multiple_ports_into_one_frame() -> None:
+    """write_io_batch() sends all (port, value) OUT0 writes in a single USB script."""
+    tx = MockCableTransport(responses=[encode_response_frame(b"")])
+    with SmartCableSession(tx) as session:
+        target = Ez80ZdiTarget(session)
+        target.write_io_batch([(0xAB, 0x00), (0xAC, 0x07), (0xAD, 0x28)])
+        assert len(tx.sent_frames) == 1
+        frame = tx.sent_frames[0]
+        assert b"R24=00R25=3ER23=ABR24=39R25=ED" in frame
+        assert b"R24=07R25=3ER23=ACR24=39R25=ED" in frame
+        assert b"R24=28R25=3ER23=ADR24=39R25=ED" in frame
+
+
 def test_read_registers_reconstructs_z80_mode_pc_with_mbase() -> None:
     """In Z80 mode (ADL=0), read_registers() combines MBASE with 16-bit PC."""
     payload = (

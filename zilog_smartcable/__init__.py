@@ -56,7 +56,7 @@ from zilog_smartcable.transport import (
     SmartCableInfo,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __all__ = [
     "EP_BULK_IN",

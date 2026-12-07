@@ -74,3 +74,21 @@ def test_decode_response_frame_handles_short_and_extended_rle() -> None:
     rle300_raw = (3 + len(rle300_body)).to_bytes(3, "little") + rle300_body
     rle300_resp = decode_response_frame(rle300_raw)
     assert rle300_resp.data == b"\xAA" * 300
+
+
+def test_cable_capabilities_parses_tx_rx_buffers_with_fallback() -> None:
+    """CableCapabilities parses big-endian TX/RX buffer sizes from `.#$` bytes 3..6."""
+    tx = MockCableTransport(
+        responses=[
+            encode_response_frame(bytes.fromhex("0102FF20002000")),  # 8192 / 8192
+            encode_response_frame(bytes.fromhex("0102FF04000200")),  # 1024 / 512
+            encode_response_frame(bytes.fromhex("0102")),  # short -> 512 fallback
+        ]
+    )
+    with SmartCableSession(tx) as session:
+        c1 = session.query_capabilities()
+        assert (c1.tx_buffer_size, c1.rx_buffer_size) == (8192, 8192)
+        c2 = session.query_capabilities()
+        assert (c2.tx_buffer_size, c2.rx_buffer_size) == (1024, 512)
+        c3 = session.query_capabilities()
+        assert (c3.tx_buffer_size, c3.rx_buffer_size) == (512, 512)
