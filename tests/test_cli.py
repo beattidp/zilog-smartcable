@@ -10,8 +10,8 @@ from zilog_smartcable.protocol import SmartCableSession, encode_response_frame
 from zilog_smartcable.transport import MockCableTransport
 
 
-def test_cli_id_command_prints_ez80l92(capsys: object) -> None:
-    """`zilog-smartcable id` should connect, print eZ80L92, and disconnect."""
+def test_cli_id_command_defaults_to_non_destructive_attach(capsys: object) -> None:
+    """`zilog-smartcable id` must attach WITHOUT ZDI_RESET (R11=80) by default."""
     tx = MockCableTransport(
         responses=[
             encode_response_frame(bytes.fromhex("0102FF20002000")),
@@ -29,10 +29,36 @@ def test_cli_id_command_prints_ez80l92(capsys: object) -> None:
     ):
         rc = main(["id"])
     assert rc == 0
+    # Regression check: default inspect command must NOT assert ZDI_RESET (R11=80).
+    assert b"R11=80" not in tx.sent_frames[2]
     captured = capsys.readouterr()  # type: ignore[attr-defined]
     assert "eZ80L92" in captured.out
     assert "0x0006" in captured.out
     assert "0xAA" in captured.out
+
+
+def test_cli_explicit_reset_flag_and_reset_subcommand(capsys: object) -> None:
+    """`--reset` and `reset` subcommand explicitly assert ZDI_RESET (R11=80)."""
+    for argv in (["id", "--reset"], ["reset"]):
+        responses = [
+            encode_response_frame(bytes.fromhex("0102FF20002000")),
+            encode_response_frame(b""),
+            encode_response_frame(bytes.fromhex("00")),
+            encode_response_frame(bytes.fromhex("80")),
+        ]
+        if argv[0] == "id":
+            responses.append(encode_response_frame(bytes.fromhex("0600AA")))
+        responses.extend([encode_response_frame(b""), encode_response_frame(b"")])
+
+        tx = MockCableTransport(responses=responses)
+        with patch(
+            "zilog_smartcable.cli._open_session",
+            return_value=SmartCableSession(tx),
+        ):
+            rc = main(argv)
+        assert rc == 0
+        assert b"R11=80" in tx.sent_frames[2]
+    _ = capsys.readouterr()  # type: ignore[attr-defined]
 
 
 def test_cli_load_bin_with_verify_entry_and_run(

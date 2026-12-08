@@ -42,13 +42,16 @@ python -m zilog_smartcable --serial 101202-000F id
 
 ## 3. CLI Reference
 
+> **Non-destructive by default:** All target commands attach without asserting `ZDI_RESET` so inspecting registers, memory, or I/O ports does not disturb a running program or reset `CS0–CS3`. Pass `--reset` (or run `zilog-smartcable reset`) when you explicitly want to reset the CPU (`--no-reset` is still accepted as a compatibility alias).
+
 | Command | Description |
 | :--- | :--- |
 | `list` | List all attached `04e3:0001` cables with bus, device, `iSerial`, and endpoints. |
 | `info` | Query cable firmware revision, capabilities (`0102FF20002000`), and status (`REC`). |
-| `id [--no-reset]` | Connect to eZ80 over ZDI and print silicon family, ID, and revision. |
-| `status [--no-reset]` | Read `ZDI_STAT` flags (`ACTIVE`, `HALT_SLP`, `ADL`, `MADL`, `IEF1`). |
-| `regs [--no-reset]` | Dump `PC`, `AF`/`MBASE`, `BC`, `DE`, `HL`, `IX`, `IY`, `SPL`, `SPS`, and `ADL` mode. |
+| `reset` | Assert `ZDI_RESET` on the eZ80 target and leave it halted. |
+| `id [--reset]` | Connect to eZ80 over ZDI and print silicon family, ID, and revision. |
+| `status [--reset]` | Read `ZDI_STAT` flags (`ACTIVE`, `HALT_SLP`, `ADL`, `MADL`, `IEF1`). |
+| `regs [--reset]` | Dump `PC`, `AF`/`MBASE`, `BC`, `DE`, `HL`, `IX`, `IY`, `SPL`, `SPS`, and `ADL` mode. |
 | `set-reg <reg> <val>` | Write a named register (`af`, `bc`, `de`, `hl`, `ix`, `iy`, `sp`, `spl`, `sps`, `pc`). |
 | `read <addr> <len>` | Read `<len>` bytes from 24-bit `<addr>` and print a hex/ASCII dump. |
 | `write <addr> <hex> [--verify]` | Write raw hex bytes to `<addr>` via `ZDI_WR_MEM` (`0x30`). |

@@ -42,6 +42,32 @@ def _format_hexdump(base_addr: int, data: bytes, width: int = 16) -> str:
     return "\n".join(lines)
 
 
+def _add_reset_flags(cmd_parser: argparse.ArgumentParser) -> None:
+    """Add non-destructive default ``--reset`` / ``--no-reset`` flags to a subcommand.
+
+    Engineering rationale:
+        Inspecting a running or already-configured eZ80 (e.g. ``regs``, ``read``,
+        ``io-read``, ``status``) must be non-destructive by default so it does not
+        assert ``ZDI_RESET`` and wipe ``CS0–CS3`` or SRAM execution state. Callers
+        who explicitly want a hardware reset pass ``--reset``; ``--no-reset`` is
+        retained as a backwards-compatible alias for the default behavior.
+    """
+    group = cmd_parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--reset",
+        dest="reset",
+        action="store_true",
+        default=False,
+        help="Assert ZDI_RESET on connect (default: attach without resetting).",
+    )
+    group.add_argument(
+        "--no-reset",
+        dest="reset",
+        action="store_false",
+        help="Attach without asserting ZDI_RESET (default; kept for compatibility).",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the ``zilog-smartcable`` CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -67,19 +93,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("list", help="List all attached Zilog USB Smart Cables (04e3:0001).")
     sub.add_parser("info", help="Query cable firmware version, capabilities, and status.")
+    sub.add_parser("reset", help="Assert ZDI_RESET on the eZ80 target and leave it halted.")
 
     id_cmd = sub.add_parser("id", help="Connect to eZ80 target and read ZDI silicon ID.")
-    id_cmd.add_argument(
-        "--no-reset",
-        action="store_true",
-        help="Attach without asserting ZDI_RESET.",
-    )
+    _add_reset_flags(id_cmd)
 
     status_cmd = sub.add_parser("status", help="Read eZ80 ZDI_STAT flags.")
-    status_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(status_cmd)
 
     regs_cmd = sub.add_parser("regs", help="Connect and dump primary eZ80 CPU registers.")
-    regs_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(regs_cmd)
 
     set_reg_cmd = sub.add_parser("set-reg", help="Write a named eZ80 CPU register.")
     set_reg_cmd.add_argument(
@@ -92,18 +115,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=_parse_int,
         help="24-bit (or 16-bit for sps) integer value (e.g. 0x001000).",
     )
-    set_reg_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(set_reg_cmd)
 
     read_cmd = sub.add_parser("read", help="Read a block of eZ80 memory and print a hex dump.")
     read_cmd.add_argument("addr", type=_parse_int, help="Start 24-bit address (e.g. 0x000000).")
     read_cmd.add_argument("length", type=_parse_int, help="Number of bytes to read.")
-    read_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(read_cmd)
 
     write_cmd = sub.add_parser("write", help="Write hex bytes directly to eZ80 memory.")
     write_cmd.add_argument("addr", type=_parse_int, help="Start 24-bit address (e.g. 0x001000).")
     write_cmd.add_argument("hex_bytes", help="Hex byte string to write (e.g. DEADBEEF).")
     write_cmd.add_argument("--verify", action="store_true", help="Read back and verify.")
-    write_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(write_cmd)
 
     load_cmd = sub.add_parser(
         "load",
@@ -132,7 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Release CPU execution (go) after loading.",
     )
-    load_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(load_cmd)
 
     verify_cmd = sub.add_parser(
         "verify",
@@ -140,24 +163,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_cmd.add_argument("image", type=Path, help="Path to .hex/.ihx or .bin file.")
     verify_cmd.add_argument("--base", type=_parse_int, default=None)
-    verify_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(verify_cmd)
 
     io_read_cmd = sub.add_parser("io-read", help="Read one byte from an eZ80 I/O port (0x00..0xFF).")
     io_read_cmd.add_argument("port", type=_parse_int, help="8-bit I/O port address.")
-    io_read_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(io_read_cmd)
 
     io_write_cmd = sub.add_parser("io-write", help="Write one byte to an eZ80 I/O port (0x00..0xFF).")
     io_write_cmd.add_argument("port", type=_parse_int, help="8-bit I/O port address.")
     io_write_cmd.add_argument("value", type=_parse_int, help="8-bit value to write.")
-    io_write_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(io_write_cmd)
 
     step_cmd = sub.add_parser("step", help="Single-step N eZ80 instructions and print PC.")
     step_cmd.add_argument("-n", "--count", type=int, default=1)
-    step_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(step_cmd)
 
     go_cmd = sub.add_parser("go", help="Release the eZ80 CPU from debug halt to run.")
     go_cmd.add_argument("--entry", type=_parse_int, default=None, help="Optional PC to set before running.")
-    go_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(go_cmd)
 
     gdb_cmd = sub.add_parser(
         "gdbserver",
@@ -165,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gdb_cmd.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1).")
     gdb_cmd.add_argument("--port", type=int, default=3333, help="TCP port (default: 3333).")
-    gdb_cmd.add_argument("--no-reset", action="store_true")
+    _add_reset_flags(gdb_cmd)
 
     return parser
 
@@ -210,13 +233,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"Cable Status : 0x{cable_stat:02X}")
             return 0
 
-        reset_flag = not getattr(args, "no_reset", False)
+        reset_flag = True if args.command == "reset" else bool(getattr(args, "reset", False))
         with _open_session(args) as session:
             target = Ez80ZdiTarget(session)
             status = target.connect(reset=reset_flag)
             should_disconnect = True
             try:
-                if args.command == "id":
+                if args.command == "reset":
+                    print(f"Target reset and halted (ZDI_STAT=0x{status.raw:02X}).")
+                elif args.command == "id":
                     dev_id = target.read_device_id()
                     print(
                         f"Target : {dev_id.family_name} "

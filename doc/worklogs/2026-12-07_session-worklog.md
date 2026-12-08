@@ -17,3 +17,15 @@
 - Added unit tests in `tests/test_protocol.py` and `tests/test_ez80_zdi.py` (**27/27 passing**).
 - Updated `../eZ80-PlatformIO/platform-zilog_ez80/builder/upload.py` to use `target.write_io_batch(...)` with fallback to `write_io()`.
 - Updated `doc/specification.md`, added `doc/features/04_adaptive-high-speed-transfers.md`, updated `STATE.md`, committed on `main`, and tagged `v0.3.1`.
+
+## 20:39 MST — Bug Fix: Make CLI Target Commands Non-Destructive by Default (`--reset` Opt-In)
+
+- **Date:** 2026-12-07
+- **Time:** 20:39 MST
+- **Agent:** Antigravity
+- **User:** `beattidp`
+
+### Bug & Fix Rationale
+- **Symptom:** Running inspection commands (`regs`, `read`, `id`, `io-read`, `status`) without `--no-reset` defaulted to `reset=True`, asserting `ZDI_RESET` (`R11=80`) and wiping `CS0–CS3` and live CPU state.
+- **Fix:** Flipped CLI default in `zilog_smartcable/cli.py` to non-destructive attach (`reset=False`), added explicit `--reset` flag and `zilog-smartcable reset` subcommand, retained `--no-reset` as a backwards-compatible alias, and added regression tests in `tests/test_cli.py`.
+
