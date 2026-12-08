@@ -1,23 +1,22 @@
 # Project State (`zilog-smartcable`)
 
 ## Current Goal
-`v0.3.1` is complete and live-verified on eZ80L92 (~10× faster PlatformIO uploads with adaptive cable-buffer sizing). Ready for further PlatformIO/GDB integration or deferred Phase 4 (`Z8 Encore!` `Z8F6403`).
+`v0.3.1` + non-destructive CLI fix (`7507dbb`) are complete and live-verified on the eZ80L92. Ready for further PlatformIO/GDB debugging workflows or deferred Phase 4 (`Z8 Encore!` `Z8F6403`).
 
 ## Completed Recently
-- Completed and tagged **`v0.3.1`** (Adaptive High-Speed Transfers & Batched I/O):
-  - Parsed `tx_buffer_size` / `rx_buffer_size` from `.#$` (`CableCapabilities.from_bytes()`) and added automatic chunk-size clamping in `Ez80ZdiTarget.connect()` so smaller-buffer cables never overflow.
-  - Raised defaults to `4096 B` write / `2048 B` read, hoisted `PC`/`ADL` save/restore outside chunk loops, and added `write_io_batch()`.
-  - Verified **27/27 unit tests passing** (`pytest -v`) and live 16 KB SRAM benchmark (**39.17 KB/s write**, **9.69 KB/s verify**, **2.06 s total** vs ~20.8 s previously).
-  - Updated `../eZ80-PlatformIO/platform-zilog_ez80/builder/upload.py` to use `write_io_batch()`.
+- Shipped **`v0.3.1`** (`253fd91`): adaptive cable TX/RX buffer clamping from `.#$`, `4096 B` write / `2048 B` read chunks, hoisted `PC`/`ADL` save/restore, and `write_io_batch()` (**10.1× faster** live 16 KB SRAM upload+verify: `2.06 s` total, `39.17 KB/s` write).
+- Fixed CLI default (`7507dbb`): all target commands now attach **non-destructively by default** (`reset=False`), with opt-in `--reset`, dedicated `reset` subcommand, and `--no-reset` kept as alias.
+- Verified **28/28 unit tests passing** (`pytest -v`) and updated `../eZ80-PlatformIO/platform-zilog_ez80/builder/upload.py` (`62987f3`, `9d3dfa9`).
 
 ## In Progress / Blockers
 - None.
 
 ## Exact Next Step
-Test `pio run -t upload` in `../eZ80-PlatformIO/` to verify the end-to-end PlatformIO speedup, or continue with GDB / Z8 Encore! Phase 4 work.
+Review commit log (`git log --oneline -n 5`) before pushing `v0.3.1` + `7507dbb` upstream, or begin next feature/debugging task.
 
 ## Active Files
 - `zilog_smartcable/protocol.py`
 - `zilog_smartcable/targets/ez80_zdi.py`
+- `zilog_smartcable/cli.py`
+- `doc/user-guide.md`
 - `doc/features/04_adaptive-high-speed-transfers.md`
-- `../eZ80-PlatformIO/platform-zilog_ez80/builder/upload.py`
