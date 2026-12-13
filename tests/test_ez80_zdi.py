@@ -234,3 +234,29 @@ def test_read_registers_reconstructs_z80_mode_pc_with_mbase() -> None:
         assert regs.spl == 0xC00000
         assert regs.sps == 0xFFFF
         assert "0x401234" in regs.format_table()
+
+
+def test_zdi_clock_divider_for_f_xtal() -> None:
+    from zilog_smartcable.targets.ez80_zdi import zdi_clock_divider_for_f_xtal
+
+    assert zdi_clock_divider_for_f_xtal(None) == 1
+    assert zdi_clock_divider_for_f_xtal(50_000_000) == 1
+    assert zdi_clock_divider_for_f_xtal(47_923_200) == 1
+    assert zdi_clock_divider_for_f_xtal(5_000_000) == 8
+    assert zdi_clock_divider_for_f_xtal(2_500_000) == 16
+
+
+def test_connect_with_f_xtal_sets_rfb() -> None:
+    caps_payload = bytes([0x01, 0x02, 0xFF, 0x20, 0x00, 0x20, 0x00])
+    tx = MockCableTransport(
+        responses=[
+            encode_response_frame(caps_payload),  # .#$
+            encode_response_frame(b""),  # configure_zdi_timing
+            encode_response_frame(b"\x00"),  # connect_script
+            encode_response_frame(b"\x90"),  # read_status
+        ]
+    )
+    with SmartCableSession(tx) as session:
+        Ez80ZdiTarget(session, f_xtal=5_000_000).connect(reset=True)
+        connect_frame = tx.sent_frames[2]
+        assert b"RFB=8" in connect_frame

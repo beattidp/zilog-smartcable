@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import IntEnum, IntFlag
+import math
 import time
 from typing import Callable, Optional, Sequence
 
@@ -285,6 +286,19 @@ def _unpack_u24_le(data: bytes) -> int:
     return data[0] | (data[1] << 8) | (data[2] << 16)
 
 
+def zdi_clock_divider_for_f_xtal(f_xtal_hz: Optional[int]) -> int:
+    """Compute the Smart Cable ``RFB`` ZDI clock divider for a target crystal frequency.
+
+    eZ80 silicon requires ``f_ZCL <= 0.4 * f_SCLK``. At 50 MHz (or when
+    unspecified) ``RFB=1``; at 5 MHz ``RFB=8`` (matching ZDS II captures).
+    """
+    if f_xtal_hz is None:
+        return 1
+    if f_xtal_hz <= 0:
+        raise ValueError(f"f_xtal_hz must be positive, got {f_xtal_hz}.")
+    return max(1, min(0xFF, math.ceil(40_000_000 / f_xtal_hz)))
+
+
 class Ez80ZdiTarget(TargetBackend):
     """Board-agnostic eZ80 2-wire ZDI target controller over ``SmartCableSession``."""
 
@@ -294,6 +308,7 @@ class Ez80ZdiTarget(TargetBackend):
         *,
         read_chunk_bytes: int = DEFAULT_READ_CHUNK_BYTES,
         write_chunk_bytes: int = DEFAULT_WRITE_CHUNK_BYTES,
+        f_xtal: Optional[int] = None,
     ) -> None:
         if read_chunk_bytes <= 0 or read_chunk_bytes > MAX_READ_CHUNK_BYTES:
             raise ValueError(
@@ -304,6 +319,8 @@ class Ez80ZdiTarget(TargetBackend):
                 f"write_chunk_bytes must be between 1 and {MAX_WRITE_CHUNK_BYTES}."
             )
         self._session = session
+        self._f_xtal = f_xtal
+        self._rfb = zdi_clock_divider_for_f_xtal(f_xtal)
         self._requested_read_chunk_bytes = read_chunk_bytes
         self._requested_write_chunk_bytes = write_chunk_bytes
         self._read_chunk_bytes = read_chunk_bytes
@@ -379,7 +396,7 @@ class Ez80ZdiTarget(TargetBackend):
 
         reset_cmd = "R11=80" if reset else ""
         connect_script = (
-            "RED=01RFB=1RFA=00RF0=0RF2=03RF3=40RF4=03RF5=80RFC=03RFD=20"
+            f"RED=01RFB={self._rfb:X}RFA=00RF0=0RF2=03RF3=40RF4=03RF5=80RFC=03RFD=20"
             f"{reset_cmd}"
             "V00=0{A:_100V00=R03\\(V00!=FF)}"
             "V04=80R10=V04V00=R03V01=!(V00>>7)"

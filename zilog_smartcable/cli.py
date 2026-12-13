@@ -88,6 +88,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help="Select a cable by USB device address.",
     )
+    parser.add_argument(
+        "--f-xtal",
+        type=int,
+        default=None,
+        help="Target crystal/startup clock frequency in Hz (e.g. 5000000 for 5 MHz; computes Smart Cable RFB ZDI clock divider).",
+    )
 
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -235,7 +241,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         reset_flag = True if args.command == "reset" else bool(getattr(args, "reset", False))
         with _open_session(args) as session:
-            target = Ez80ZdiTarget(session)
+            target = Ez80ZdiTarget(session, f_xtal=args.f_xtal)
             status = target.connect(reset=reset_flag)
             should_disconnect = True
             try:

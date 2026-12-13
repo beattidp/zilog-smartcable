@@ -75,7 +75,7 @@ The USB Smart Cable runs an embedded expression/script interpreter. **All numeri
 | `RF0` | W (1 B) | Cable/target control state (`0x00` init/disconnect; `0x28`, `0x39` active). |
 | `RF2–RF5`, `RFC–RFD` | W (1 B) | ZDI interface configuration (`RF2=03 RF3=40 RF4=03 RF5=80 RFC=03 RFD=20`). |
 | `RFA` | W (1 B) | Target debug/step strobe (`0x00` idle; toggled `0x01`/`0x00` around single-step). |
-| `RFB` | W (1 B) | Interface enable/reset flag (`RFB=1` during connect). |
+| `RFB` | W (1 B) | ZDI clock divider (`RFB=1` at 50 MHz, `RFB=8` at 5 MHz, `RFB=11` alt-freq, verified from ZDS II Mini-eNet captures). |
 
 ---
 
