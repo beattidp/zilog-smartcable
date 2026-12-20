@@ -37,3 +37,8 @@ python -m zilog_smartcable load build/firmware.hex --verify --run
 - **Architecture & Implementation Plan:** [doc/plans/2026-12-02_architecture-and-implementation-plan.md](doc/plans/2026-12-02_architecture-and-implementation-plan.md)
 - **Feature References:** [01_transport-protocol-and-ez80-readonly.md](doc/features/01_transport-protocol-and-ez80-readonly.md), [02_ez80-write-io-and-image-loader.md](doc/features/02_ez80-write-io-and-image-loader.md), [03_breakpoints-and-gdb-rsp.md](doc/features/03_breakpoints-and-gdb-rsp.md)
 - **Session Worklogs:** [doc/worklogs/](doc/worklogs/)
+
+---
+
+### Credit where Credit is Due:
+The code for this application was developed with [Google Antigravity](https://antigravity.google/).  _Thank you!_
